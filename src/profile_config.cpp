@@ -117,6 +117,8 @@ void ProfileConfig::load() {
       if (value == "auto" || value == "fixed" || value == "none") {
         default_zoom_behavior_ = value;
       }
+    } else if (key == "download_directory") {
+        download_directory_ = value;
     }
   }
   file.close();
@@ -204,6 +206,11 @@ void ProfileConfig::writeConfig(std::ofstream &file, bool use_defaults,
   file << "default_url="
        << (use_defaults ? "https://example.com" : default_url_) << "\n";
   file << "\n";
+
+  file << "#Download directory\n";
+  file << "download_directory=" << (use_defaults ? "~/Downloads/" : download_directory_) << "\n";
+  file << "\n";
+
   file << "# Grid keys for mouse emulation grid jump mode (must be exactly 9 "
           "characters)\n";
   file << "# Default: qweasdzxc (3x3 grid matching keyboard layout)\n";

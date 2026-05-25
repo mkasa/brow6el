@@ -855,9 +855,10 @@ void StatusBar::showDownloadConfirm(const std::string &filename,
   // Empty line
   std::cout << "\033[K\n";
 
+  ProfileConfig &config = ProfileConfig::getInstance();
   // Show options
   std::cout << "\033[42m\033[30m\033[1m"; // Green background, black bold text
-  std::cout << " [y] Download to ~/Downloads ";
+  std::cout << " [y] Download to " << config.getDownloadDirectory();
   std::cout << "\033[0m ";
   std::cout << "\033[41m\033[97m\033[1m"; // Red background, white bold text
   std::cout << " [n] Cancel ";
