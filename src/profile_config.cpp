@@ -119,6 +119,10 @@ void ProfileConfig::load() {
       }
     } else if (key == "download_directory") {
         download_directory_ = value;
+        download_directory_ = expandPath(download_directory_);
+        if (download_directory_.back() != '/'){
+          download_directory_ = download_directory_+="/";
+        }
     }
   }
   file.close();
