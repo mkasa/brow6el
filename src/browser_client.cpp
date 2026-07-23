@@ -1403,10 +1403,10 @@ void BrowserClient::HandleDownloadResponse(bool accept,
   // Call the callback outside the mutex to avoid potential deadlocks
   if (callback) {
     if (accept) {
+    ProfileConfig &config = ProfileConfig::getInstance();
       std::string download_path =
           path.empty()
-              ? (std::string(getenv("HOME") ? getenv("HOME") : "/tmp") +
-                 "/Downloads/" + filename)
+              ? (config.getDownloadDirectory() + filename)
               : path;
 
       LOGB("Download accepted: " << download_path);
