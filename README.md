@@ -1,3 +1,5 @@
+> This reporitory [https://tangled.org/janantos.tngl.sh/brow6el] is now the main and only source of truth, previous on Codeberg [https://codeberg.org/janantos/brow6el] is kept for referrence only. I have decided to migrated from Codeberg because of my other projects are not welcomed there anymore and I want to keep my projects together on single platform.
+
 # Brow6el - Terminal Web Browser with Graphics Support
 
 A full-featured web browser for the terminal using Chromium (CEF) with support for Sixel and Kitty graphics protocols.
