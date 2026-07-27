@@ -17,11 +17,11 @@ A full-featured web browser for the terminal using Chromium (CEF) with support f
 [![brow6el web browser demo video](https://codeberg.org/janantos/brow6el/raw/branch/main/screenshots/brow6el.png)](https://codeberg.org/janantos/brow6el/raw/branch/main/screenshots/brow6el_demo.webm)
 
 ### Page view
-![brow6el web browser running in linux virtual terminal window showing this repo Tangled website](https://mirror.tangled.network/xrpc/sh.tangled.git.temp.getBlob?path=screenshots%2Fbrow6el.png&ref=main&repo=did%3Aplc%3Av55ixmajgexd446lkf7dhuvf "brow6el page view")
+![brow6el web browser running in linux virtual terminal window showing this repo Tangled website](screenshots/brow6el.png)
 
 
 ### JavaScript console
-![brow6el web browser running in linux virtual terminal window showing this repo Tangled website and opended javascript console](https://mirror.tangled.network/xrpc/sh.tangled.git.temp.getBlob?path=screenshots%2Fbrow6el_js_console.png&ref=main&repo=did%3Aplc%3Av55ixmajgexd446lkf7dhuvf "brow6el js console")
+![brow6el web browser running in linux virtual terminal window showing this repo Tangled website and opended javascript console](screenshots/brow6el_js_console.png)
 
 ## Features
 
