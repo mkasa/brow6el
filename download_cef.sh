@@ -2,9 +2,9 @@
 
 set -e
 
-#CEF_VERSION="143.0.14+gdd46a37+chromium-143.0.7499.193"
-CEF_VERSION="148.0.7+g5b12d32+chromium-148.0.7778.96"
-CEF_CHANNEL="_beta"
+#CEF_VERSION="148.0.7+g5b12d32+chromium-148.0.7778.96"
+CEF_VERSION="154.0.33+ga03e714+chromium-154.0.8037.94"
+CEF_CHANNEL=""
 
 # Determine architecture
 ARCH=$(uname -m)
