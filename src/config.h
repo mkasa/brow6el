@@ -68,7 +68,7 @@ private:
   Config() {}
 
   // Current config version - increment when making breaking changes
-  static constexpr int CONFIG_VERSION = 5;
+  static constexpr int CONFIG_VERSION = 6;
 
   std::vector<std::string> cef_flags_;
   std::map<std::string, std::string> cef_flags_with_value_;
@@ -157,6 +157,9 @@ private:
       file << "\n";
       file << "# Frame Scheduling\n";
       file << "enable-begin-frame-scheduling\n";
+      file << "# One frame per scroll step instead of an animation, since every\n";
+      file << "# frame has to be encoded and sent to the terminal\n";
+      file << "disable-smooth-scrolling\n";
       file << "\n";
       file << "# Ozone Platform (for better compatibility)\n";
       file << "# DnsOverHttps feature enables DoH support (configure in "
