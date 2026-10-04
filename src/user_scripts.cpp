@@ -1,4 +1,5 @@
 #include "user_scripts.h"
+#include "paths.h"
 #include <algorithm>
 #include <cstdlib>
 #include <dirent.h>
@@ -46,18 +47,7 @@ void UserScriptsManager::scanScriptsDirectory() {
   dirs_to_scan.push_back(user_scripts_dir);
 
   // Bundled scripts directory (relative to executable)
-  char exe_path[1024];
-  ssize_t len = readlink("/proc/self/exe", exe_path, sizeof(exe_path) - 1);
-  if (len != -1) {
-    exe_path[len] = '\0';
-    std::string exe_dir = std::string(exe_path);
-    size_t last_slash = exe_dir.find_last_of('/');
-    if (last_slash != std::string::npos) {
-      exe_dir = exe_dir.substr(0, last_slash);
-      std::string bundled_scripts_dir = exe_dir + "/scripts";
-      dirs_to_scan.push_back(bundled_scripts_dir);
-    }
-  }
+  dirs_to_scan.push_back(GetDataPath("scripts"));
 
   // Scan all directories
   for (const auto &scripts_dir : dirs_to_scan) {

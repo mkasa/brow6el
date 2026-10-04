@@ -16,6 +16,7 @@
 #include <filesystem>
 #include <iostream>
 #include <signal.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 namespace fs = std::filesystem;
@@ -223,7 +224,14 @@ int main(int argc, char *argv[]) {
   // Set custom user agent
   CefString(&settings.user_agent).FromASCII(BROW6EL_USER_AGENT);
 
-  if (!exe_dir.empty()) {
+  // Use the executable's directory only when the CEF resources are there
+  // (build directory, portable package). The AppImage keeps them next to
+  // libcef.so instead, which is CEF's default, and pointing CEF at an
+  // executable directory without them aborts startup once CEF can create
+  // the missing locales directory (extracted AppImage).
+  struct stat resources_stat;
+  if (!exe_dir.empty() &&
+      stat((exe_dir + "/resources.pak").c_str(), &resources_stat) == 0) {
     CefString(&settings.resources_dir_path).FromASCII(exe_dir.c_str());
     CefString(&settings.locales_dir_path)
         .FromASCII((exe_dir + "/locales").c_str());

@@ -113,6 +113,7 @@ set(HEADERS
     src/user_scripts.h
     src/profile_config.h
     src/clipboard.h
+    src/paths.h
 )
 
 # Create executable
