@@ -81,10 +81,22 @@ void SixelRenderer::render(const void *buffer, int width, int height,
   std::lock_guard<std::mutex> lock(g_terminal_mutex);
 
   const unsigned char *src_buffer = static_cast<const unsigned char *>(buffer);
+  size_t frame_size = static_cast<size_t>(width) * height * 4;
+
+  // CEF keeps repainting while nothing on the page changes, and encoding a
+  // full frame costs tens of milliseconds and hundreds of KB of output. Skip
+  // a frame identical to the one already on screen unless a full redraw was
+  // requested (e.g. after a dialog drew over the image).
+  if (!force_full_render_ && prev_buffer_.size() == frame_size &&
+      memcmp(prev_buffer_.data(), src_buffer, frame_size) == 0) {
+    return;
+  }
 
   // If tiled rendering is disabled, always use monolithic rendering
   if (!tiled_rendering_enabled_) {
+    force_full_render_ = false;
     renderMonolithic(src_buffer, width, height);
+    prev_buffer_.assign(src_buffer, src_buffer + frame_size);
     return;
   }
 
@@ -168,6 +180,7 @@ void SixelRenderer::render(const void *buffer, int width, int height,
 
 void SixelRenderer::clear() {
   std::lock_guard<std::mutex> lock(g_terminal_mutex);
+  prev_buffer_.clear(); // The screen no longer shows the last frame
   printf("\033[2J\033[H");
   fflush(stdout);
 }
