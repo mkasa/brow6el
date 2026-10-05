@@ -1707,6 +1707,13 @@ void InputHandler::parseMouseEvent(const char *seq, int len) {
     cef_button = MBT_RIGHT;
     break;
   default:
+    // Some terminals report a release without saying which button (code 3,
+    // as Konsole does in SGR-Pixels mode). Treat it as the release of the
+    // button that is down, or CEF never sees the click complete.
+    if (!pressed && mouse_button_down_ && !(button & 32)) {
+      cef_button = mouse_button_type_;
+      break;
+    }
     return;
   }
 
