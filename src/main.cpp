@@ -465,6 +465,10 @@ int main(int argc, char *argv[]) {
 
   CefBrowserSettings browser_settings;
   browser_settings.windowless_frame_rate = 30;
+  // Opaque white until the page paints its own background. The default is
+  // transparent, which brow6el shows as black, so every navigation flashed
+  // a black frame before the new page appeared.
+  browser_settings.background_color = CefColorSetARGB(255, 255, 255, 255);
 
   // Create request context with proper cache path
   CefRequestContextSettings context_settings;
