@@ -1,4 +1,5 @@
 #include "terminal_detector.h"
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <iostream>
@@ -254,6 +255,20 @@ void TerminalDetector::querySixelGeometry(int &width, int &height) {
 
   tcsetattr(STDIN_FILENO, TCSANOW, &old_tio);
   tcflush(STDIN_FILENO, TCIFLUSH);
+
+  // The answers above are not always the window size: Konsole answers the
+  // sixel geometry query with its maximum image size (16384x16144), which
+  // made every frame that size and Konsole drew nothing. An image cannot be
+  // larger than the window, so clamp to the window's pixel size when the
+  // terminal reports it.
+  if (got_response) {
+    struct winsize w;
+    if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &w) == 0 && w.ws_xpixel > 0 &&
+        w.ws_ypixel > 0) {
+      width = std::min(width, (int)w.ws_xpixel);
+      height = std::min(height, (int)w.ws_ypixel);
+    }
+  }
 
   // Fallback: Use better defaults for modern terminals
   if (!got_response || width <= 0 || height <= 0) {
