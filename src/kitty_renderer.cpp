@@ -202,27 +202,19 @@ void KittyRenderer::renderMonolithic(const unsigned char *buffer, int width,
     last_rendered_height_ = height;
   }
   
-  // Clear screen if forced (e.g., page navigation) or height changed
-  if (force_clear_on_next_render_ || height != last_rendered_height_) {
-    FILE* log = fopen("/tmp/kitty_render.log", "a");
-    if (log) {
-      fprintf(log, "[KITTY] FORCE CLEAR - force_flag=%d, height=%d, last_height=%d\n", 
-              force_clear_on_next_render_, height, last_rendered_height_);
-      fclose(log);
-    }
-    printf("\033[2J\033[H"); // Clear screen to remove old text/status bar
-    // Screen clear also removes images, so delete image IDs to force recreation
-    printf("\033_Ga=d,d=I,i=%u;\033\\", main_image_id_);
-    printf("\033_Ga=d,d=I,i=%u;\033\\", alt_image_id_);
-    fflush(stdout);
-    force_clear_on_next_render_ = false;
-    last_rendered_height_ = height;
-    use_alt_buffer_ = false; // Reset to main buffer
-  }
-  
+  // Clear leftover text if forced (e.g., page navigation) or height changed.
+  // This happens after the new image is on screen and only erases text:
+  // ED 2 (clear screen) would also delete the images in kitty and leave the
+  // screen black until the new frame had been transmitted.
+  bool clear_text = force_clear_on_next_render_ || height != last_rendered_height_;
+  bool height_changed = height != last_rendered_height_;
+  force_clear_on_next_render_ = false;
+  last_rendered_height_ = height;
+
   // Toggle between buffers
   use_alt_buffer_ = !use_alt_buffer_;
   uint32_t current_id = use_alt_buffer_ ? alt_image_id_ : main_image_id_;
+  uint32_t other_id = use_alt_buffer_ ? main_image_id_ : alt_image_id_;
   
   FILE* log = fopen("/tmp/kitty_render.log", "a");
   if (log) {
@@ -232,6 +224,21 @@ void KittyRenderer::renderMonolithic(const unsigned char *buffer, int width,
   
   // Transmit to current buffer (old buffer stays visible during transmission)
   transmitImage(buffer, width, height, 0, 0, current_id, -1);
+
+  if (clear_text) {
+    struct winsize w;
+    if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &w) == 0) {
+      for (int row = 1; row <= w.ws_row; row++) {
+        printf("\033[%d;1H\033[2K", row); // Erase the line, keep images
+      }
+    }
+    if (height_changed) {
+      // The previous frame has a different size and could show around the
+      // new one, so drop it now that the new frame is visible
+      printf("\033_Ga=d,d=I,i=%u;\033\\", other_id);
+    }
+    fflush(stdout);
+  }
 
   // Move cursor to top-left
   printf("\033[H");

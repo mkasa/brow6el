@@ -107,15 +107,17 @@ void StatusBar::clear(bool redraw_title) {
   // For Kitty: clear entire screen to remove dialog text
   ProfileConfig &config = ProfileConfig::getInstance();
   if (config.getGraphicsProtocol() == "kitty") {
-    std::cout << "\033[2J\033[H" << std::flush;
-    // Delete all images
-    printf("\033_Ga=d,d=a;\033\\");
-    fflush(stdout);
-    
-    // Small delay to ensure terminal processes clear before re-rendering
-    usleep(20000); // 20ms
-    
-    // Force immediate re-render of full frame to cover dialog text
+    // Erase the dialog text line by line. ED 2 and deleting the images here
+    // left the screen black until the frame was transmitted again.
+    struct winsize w;
+    if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &w) == 0) {
+      for (int row = 1; row <= w.ws_row; row++) {
+        std::cout << "\033[" << row << ";1H\033[2K";
+      }
+    }
+    std::cout << "\033[H" << std::flush;
+
+    // Re-render the full frame in case a dialog had cropped it
     KittyRenderer* renderer = KittyRenderer::getGlobalInstance();
     if (renderer && !renderer->getPrevBuffer().empty()) {
       // Re-render full frame (0 = no cropping)
