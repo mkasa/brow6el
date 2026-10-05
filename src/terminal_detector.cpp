@@ -24,8 +24,15 @@ TerminalInfo TerminalDetector::detect() {
       info.cell_height = info.height / rows;
 
       // Reserve one row to prevent scrolling after sixel output
-      // This prevents the blank line issue in Windows Terminal and others
-      info.height = info.height - info.cell_height;
+      // This prevents the blank line issue in Windows Terminal and others.
+      // Count whole rows, since the pixel height can include a margin smaller
+      // than a row, and round down to the 6 pixel sixel band: terminals draw
+      // the last band in full, so an image reaching into the last row makes
+      // the terminal scroll by one row (seen in Konsole), shifting the page
+      // up against the mouse coordinates.
+      info.height = std::min(info.height - info.cell_height,
+                             (rows - 1) * info.cell_height);
+      info.height -= info.height % 6;
     }
   }
 
