@@ -140,11 +140,17 @@ void InputHandler::enableMouseTracking() {
   // Enable SGR mouse tracking
   printf("\033[?1003h"); // Enable mouse motion tracking
   printf("\033[?1006h"); // Enable SGR extended mouse mode
+  if (pixel_mouse_) {
+    printf("\033[?1016h"); // Report positions in pixels (SGR-Pixels)
+  }
   fflush(stdout);
 }
 
 void InputHandler::disableMouseTracking() {
   // Disable mouse tracking
+  if (pixel_mouse_) {
+    printf("\033[?1016l");
+  }
   printf("\033[?1003l");
   printf("\033[?1006l");
   fflush(stdout);
@@ -1650,9 +1656,17 @@ void InputHandler::parseMouseEvent(const char *seq, int len) {
 
   bool pressed = (seq[len - 1] == 'M');
 
-  // Convert terminal coordinates to pixels
-  int pixel_x = (x - 1) * cell_width_ + cell_width_ / 2;
-  int pixel_y = (y - 1) * cell_height_ + cell_height_ / 2;
+  // Convert terminal coordinates to pixels. In SGR-Pixels mode the terminal
+  // already reports the pixel; otherwise only the cell is known, so use its
+  // centre (a click near the edge of a small button can then miss it).
+  int pixel_x, pixel_y;
+  if (pixel_mouse_) {
+    pixel_x = x - 1;
+    pixel_y = y - 1;
+  } else {
+    pixel_x = (x - 1) * cell_width_ + cell_width_ / 2;
+    pixel_y = (y - 1) * cell_height_ + cell_height_ / 2;
+  }
 
   if (pixel_x < 0)
     pixel_x = 0;

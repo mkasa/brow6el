@@ -300,7 +300,8 @@ int main(int argc, char *argv[]) {
 
   // Debug: log detection results
   std::cout << "Graphics detection: Sixel=" << (termInfo.supports_sixel ? "YES" : "NO") 
-            << ", Kitty=" << (termInfo.supports_kitty ? "YES" : "NO") << std::endl;
+            << ", Kitty=" << (termInfo.supports_kitty ? "YES" : "NO")
+            << ", pixel mouse=" << (termInfo.supports_sgr_pixels ? "YES" : "NO") << std::endl;
 
   // Check if terminal supports graphics (either sixel or kitty)
   std::string graphics_protocol = config.getGraphicsProtocol();
@@ -497,6 +498,7 @@ int main(int argc, char *argv[]) {
       termInfo.height / termInfo.cell_height, termInfo.cell_width,
       termInfo.cell_height, termInfo.width, termInfo.height);
   input_handler.setBrowserClient(client.get()); // Link for select navigation
+  input_handler.setPixelMouse(termInfo.supports_sgr_pixels);
   client->setInputHandler(&input_handler);
   input_handler.setTiledRenderingEnabled(
       profile_config.isTiledRenderingEnabled()); // Set from config
