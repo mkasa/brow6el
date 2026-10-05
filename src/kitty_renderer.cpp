@@ -121,17 +121,12 @@ void KittyRenderer::render(const void *buffer, int width, int height,
   if (force_this_render || prev_buffer_.empty()) {
     // Always render on force or first frame
     should_render = true;
-  } else if (!dirtyRects.empty()) {
-    // CEF provided specific dirty rects - trust them
-    should_render = true;
   } else {
-    // CEF provided no dirty rects - do our own dirty detection
-    // Compare entire buffer to detect actual changes
-    // Note: In practice CEF always provides dirtyRects, but keep as defensive fallback
-    bool buffer_changed = memcmp(src_buffer, prev_buffer_.data(), buffer_size) != 0;
-    if (buffer_changed) {
-      should_render = true;
-    }
+    // CEF keeps repainting (with dirty rects) while nothing changes, and
+    // every frame sent here is the whole page, so only send frames that
+    // differ from the one already on screen
+    should_render = prev_buffer_.size() != buffer_size ||
+                    memcmp(src_buffer, prev_buffer_.data(), buffer_size) != 0;
   }
   
   if (should_render) {
@@ -268,9 +263,16 @@ void KittyRenderer::transmitImage(const unsigned char *buffer, int buffer_width,
     // Skip alpha channel (src[i * 4 + 3])
   }
 
-  // Skip compression - send uncompressed for better performance during typing
-  // Base64 encode the raw RGB data
-  std::string encoded = base64_encode(rgb_buffer.data(), rgb_size);
+  // Compress with zlib (o=z): web pages are mostly flat colour, so this cuts
+  // a full frame from megabytes to tens of kilobytes, which is far cheaper
+  // for the terminal to receive and parse than the time spent compressing
+  size_t compressed_len = 0;
+  std::vector<unsigned char> compressed =
+      compress_zlib(rgb_buffer.data(), rgb_size, compressed_len);
+  bool use_zlib = compressed_len > 0;
+  std::string encoded =
+      use_zlib ? base64_encode(compressed.data(), compressed_len)
+               : base64_encode(rgb_buffer.data(), rgb_size);
 
   // Calculate number of columns and rows
   int cols = (width + cell_width_ - 1) / cell_width_;
@@ -288,7 +290,6 @@ void KittyRenderer::transmitImage(const unsigned char *buffer, int buffer_width,
     bool last_chunk = (offset >= encoded.length());
 
     if (first_chunk) {
-      // First chunk - NO compression for speed
       // a=T: transmit and display (replaces existing image with same ID)
       // f=24: RGB format (no alpha channel = 25% less bandwidth)
       // s=width, v=height: image dimensions
@@ -297,9 +298,10 @@ void KittyRenderer::transmitImage(const unsigned char *buffer, int buffer_width,
       // z=-1: below text layer (dialogs appear on top)
       // m=1/0: more chunks follow
       // q=2: quiet mode (no responses)
-      printf("\033_Ga=T,f=24,s=%d,v=%d,c=%d,r=%d,i=%u,z=-1,m=%d,q=2;%s\033\\",
-             width, height, cols, rows, image_id, last_chunk ? 0 : 1,
-             chunk.c_str());
+      // o=z: zlib compressed payload
+      printf("\033_Ga=T,f=24,%ss=%d,v=%d,c=%d,r=%d,i=%u,z=-1,m=%d,q=2;%s\033\\",
+             use_zlib ? "o=z," : "", width, height, cols, rows, image_id,
+             last_chunk ? 0 : 1, chunk.c_str());
       first_chunk = false;
     } else {
       // Subsequent chunks only have m flag and data
