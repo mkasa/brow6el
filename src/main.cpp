@@ -18,6 +18,7 @@
 #include <filesystem>
 #include <iostream>
 #include <signal.h>
+#include <sys/resource.h>
 #include <unistd.h>
 
 #ifdef __APPLE__
@@ -102,7 +103,24 @@ void continueHandler(int signum) {
 
 void requestShutdown() { g_running = false; }
 
+// Chromium reserves far more virtual address space than it ever commits (the
+// V8 sandbox alone reserves 1 TiB), so a soft RLIMIT_AS such as the ~30 GB
+// some shared servers set makes renderer processes die at startup and no page
+// ever paints. Raise the soft limit as far as the hard limit allows; child
+// processes inherit it.
+static void raiseAddressSpaceLimit() {
+  struct rlimit rl;
+  if (getrlimit(RLIMIT_AS, &rl) != 0 || rl.rlim_cur == RLIM_INFINITY ||
+      rl.rlim_cur == rl.rlim_max) {
+    return;
+  }
+  rl.rlim_cur = rl.rlim_max;
+  setrlimit(RLIMIT_AS, &rl);
+}
+
 int main(int argc, char *argv[]) {
+  raiseAddressSpaceLimit();
+
 #ifdef __APPLE__
   // On macOS the CEF framework is loaded dynamically at runtime (it is not
   // linked against the executable). This must happen before any other CEF API
