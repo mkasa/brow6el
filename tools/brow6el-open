@@ -1,0 +1,171 @@
+#!/bin/sh
+# brow6el-open: open web pages in brow6el in a new tmux pane.
+#
+# Programs on Linux open a browser through $BROWSER (Python's webbrowser, gh,
+# git, ...), xdg-open (Node's "open", most desktop-aware tools), or the Debian
+# names www-browser / x-www-browser / sensible-browser. Install this script
+# under those names and those requests land in tmux instead:
+#
+#   tools/brow6el-open --install     # symlinks in ~/.local/bin
+#   export BROWSER=brow6el-open      # in your shell startup file
+#
+# ~/.local/bin must come before /usr/bin in PATH (the default on Ubuntu, and
+# usual on RHEL). Plain POSIX sh, so it runs under dash (Ubuntu) and bash.
+#
+# Where the page opens is chosen per request:
+#   - a tmux server is reachable, and either this program runs inside tmux or
+#     there is no graphical display: brow6el in a new tmux pane
+#   - otherwise, invoked as xdg-open: the real xdg-open (so a desktop session
+#     still gets its normal browser, and PDFs, images etc. their viewers)
+#   - otherwise: the real xdg-open if there is one, else print the URL
+#
+# BROW6EL_OPEN_MODE: split-h (default, side by side), split-v (stacked), or
+# window (a new tmux window).
+
+LINK_NAMES="xdg-open www-browser x-www-browser sensible-browser"
+
+self=$(readlink -f "$0" 2>/dev/null || printf '%s\n' "$0")
+name=$(basename "$0")
+
+usage() {
+  cat >&2 <<EOF
+usage: brow6el-open URL...
+       brow6el-open --install [DIR]    link $LINK_NAMES
+                                       and brow6el-open into DIR (~/.local/bin)
+       brow6el-open --uninstall [DIR]  remove those links
+EOF
+}
+
+# --install / --uninstall: manage the symlinks
+if [ "$name" = brow6el-open ]; then
+  case "$1" in
+    --install|--uninstall)
+      dir=${2:-$HOME/.local/bin}
+      mkdir -p "$dir" || exit 1
+      for n in brow6el-open $LINK_NAMES; do
+        dest="$dir/$n"
+        if [ "$1" = --uninstall ]; then
+          if [ -L "$dest" ] && [ "$(readlink -f "$dest")" = "$self" ]; then
+            rm -f "$dest" && echo "removed $dest"
+          fi
+        elif [ -e "$dest" ] && [ "$(readlink -f "$dest")" != "$self" ]; then
+          echo "skipped $dest: already exists and is not this script" >&2
+        else
+          ln -sf "$self" "$dest" && echo "linked $dest"
+        fi
+      done
+      [ "$1" = --install ] &&
+        echo "Add to your shell startup: export BROWSER=brow6el-open"
+      exit 0
+      ;;
+    -h|--help|"")
+      usage
+      exit 2
+      ;;
+  esac
+fi
+
+# The next program called $1 in PATH that isn't this script, if any
+find_real() {
+  old_ifs=$IFS
+  IFS=:
+  for d in $PATH; do
+    IFS=$old_ifs
+    [ -n "$d" ] || continue
+    if [ -x "$d/$1" ] && [ ! -d "$d/$1" ] &&
+      [ "$(readlink -f "$d/$1")" != "$self" ]; then
+      printf '%s\n' "$d/$1"
+      return 0
+    fi
+  done
+  IFS=$old_ifs
+  return 1
+}
+
+# Pages brow6el can show; anything else invoked through xdg-open goes to the
+# real xdg-open (mailto:, PDFs, images, directories, ...)
+is_web() {
+  case "$1" in
+    http://*|https://*|about:*) return 0 ;;
+    file://*.html|file://*.htm|file://*.xhtml) return 0 ;;
+    file://*|*://*|*:*/*) return 1 ;;
+    *.html|*.htm|*.xhtml) [ -f "$1" ] ;;
+    *) return 1 ;;
+  esac
+}
+
+# A local path becomes a file:// URL so brow6el can load it
+to_url() {
+  case "$1" in
+    *://*|about:*) printf '%s\n' "$1" ;;
+    /*) printf 'file://%s\n' "$1" ;;
+    *) printf 'file://%s/%s\n' "$(cd "$(dirname "$1")" && pwd)" "$(basename "$1")" ;;
+  esac
+}
+
+use_tmux() {
+  command -v tmux >/dev/null 2>&1 || return 1
+  brow6el=$(command -v brow6el 2>/dev/null) || return 1
+  # Inside tmux, or no display to show a graphical browser on
+  if [ -z "$TMUX" ] && { [ -n "$DISPLAY" ] || [ -n "$WAYLAND_DISPLAY" ]; }; then
+    return 1
+  fi
+  tmux list-sessions >/dev/null 2>&1
+}
+
+open_in_tmux() {
+  url=$(to_url "$1")
+  case "${BROW6EL_OPEN_MODE:-split-h}" in
+    window)  cmd=new-window ;;
+    split-v) cmd="split-window -v" ;;
+    *)       cmd="split-window -h" ;;
+  esac
+  target=
+  # Split the pane that called us (or add a window to its session); without
+  # a target tmux uses the most recently active one
+  if [ -n "$TMUX_PANE" ]; then
+    if [ "$cmd" = new-window ]; then
+      session=$(tmux display-message -p -t "$TMUX_PANE" '#{session_id}' 2>/dev/null)
+      [ -n "$session" ] && target="-t $session:"
+    else
+      target="-t $TMUX_PANE"
+    fi
+  fi
+  # If brow6el fails, keep the pane open long enough to read why
+  run='"$0" "$1"; s=$?; if [ $s -ne 0 ]; then printf "\nbrow6el exited with status %s. Press Enter to close." $s; read _; fi'
+  # The command after the options is exec'd directly (no shell parsing), so
+  # the URL needs no quoting. $cmd and $target are split on purpose.
+  # shellcheck disable=SC2086
+  tmux $cmd $target sh -c "$run" "$brow6el" "$url"
+}
+
+fallback() {
+  # The real xdg-open may call $BROWSER or www-browser, i.e. this script
+  # again; the marker stops that from looping
+  if [ -z "$BROW6EL_OPEN_FALLBACK" ] && real=$(find_real xdg-open); then
+    BROW6EL_OPEN_FALLBACK=1 exec "$real" "$@"
+  fi
+  for arg in "$@"; do
+    echo "Open in a browser: $arg" >&2
+  done
+  exit 0
+}
+
+[ $# -gt 0 ] || { usage; exit 2; }
+
+if ! use_tmux; then
+  fallback "$@"
+fi
+
+status=0
+for arg in "$@"; do
+  if is_web "$arg" || [ "$name" != xdg-open ]; then
+    open_in_tmux "$arg" || status=1
+  elif [ -z "$BROW6EL_OPEN_FALLBACK" ] && real=$(find_real xdg-open); then
+    BROW6EL_OPEN_FALLBACK=1 "$real" "$arg" || status=1
+  else
+    echo "Cannot open (not a web page, and no xdg-open): $arg" >&2
+    status=1
+  fi
+done
+exit $status
