@@ -87,6 +87,10 @@ void ProfileConfig::load() {
       cell_width_override_ = std::stoi(value);
     } else if (key == "cell_height") {
       cell_height_override_ = std::stoi(value);
+    } else if (key == "tmux_cell_width") {
+      tmux_cell_width_ = std::stoi(value);
+    } else if (key == "tmux_cell_height") {
+      tmux_cell_height_ = std::stoi(value);
     } else if (key == "graphics_protocol") {
       if (value == "sixel" || value == "kitty") {
         graphics_protocol_ = value;
@@ -246,6 +250,14 @@ void ProfileConfig::writeConfig(std::ofstream &file, bool use_defaults,
        << (use_defaults ? "0" : std::to_string(cell_width_override_)) << "\n";
   file << "#cell_height="
        << (use_defaults ? "0" : std::to_string(cell_height_override_)) << "\n";
+  file << "\n";
+  file << "# Cell size inside tmux, in pixels. tmux usually can't tell what\n";
+  file << "# the outer terminal uses and replies to queries don't get through,\n";
+  file << "# so set this to your terminal's cell size (0 = tmux's 16x32 guess)\n";
+  file << "#tmux_cell_width="
+       << (use_defaults ? "0" : std::to_string(tmux_cell_width_)) << "\n";
+  file << "#tmux_cell_height="
+       << (use_defaults ? "0" : std::to_string(tmux_cell_height_)) << "\n";
   file << "\n";
   file << "# Graphics Protocol\n";
   file << "# Choose between 'sixel' (default, widely supported) or 'kitty' "

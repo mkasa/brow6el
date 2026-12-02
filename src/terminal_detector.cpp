@@ -31,20 +31,18 @@ TerminalInfo TerminalDetector::detect() {
     if (inTmux()) {
       int cw = atoi(tmuxFormat("#{client_cell_width}").c_str());
       int ch = atoi(tmuxFormat("#{client_cell_height}").c_str());
+      if (cw <= 0 || ch <= 0) {
+        // Fall back to browser.conf tmux_cell_width/tmux_cell_height
+        ProfileConfig &config = ProfileConfig::getInstance();
+        cw = config.getTmuxCellWidth();
+        ch = config.getTmuxCellHeight();
+      }
       if (cw > 0 && ch > 0) {
         info.width = cols * cw;
         info.height = rows * ch;
       } else {
         info.cell_size_known = false;
       }
-    }
-
-    // browser.conf cell_width/cell_height override the detected cell size
-    ProfileConfig &config = ProfileConfig::getInstance();
-    if (config.getCellWidth() > 0 && config.getCellHeight() > 0) {
-      info.width = cols * config.getCellWidth();
-      info.height = rows * config.getCellHeight();
-      info.cell_size_known = true;
     }
 
     if (cols > 0 && rows > 0 && info.width > 0 && info.height > 0) {

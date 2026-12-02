@@ -33,6 +33,10 @@ public:
   bool isTiledRenderingEnabled() const { return tiled_rendering_enabled_; }
   int getCellWidth() const { return cell_width_override_; }
   int getCellHeight() const { return cell_height_override_; }
+  // Cell size to assume inside tmux when tmux can't report the outer
+  // terminal's (replies to queries never make it back through tmux)
+  int getTmuxCellWidth() const { return tmux_cell_width_; }
+  int getTmuxCellHeight() const { return tmux_cell_height_; }
   std::string getGraphicsProtocol() const { return graphics_protocol_; }
   bool showInternalConsoleLogs() const { return show_internal_console_logs_; }
   bool isProxyEnabled() const { return proxy_enabled_; }
@@ -72,6 +76,8 @@ private:
   bool tiled_rendering_enabled_ = false;
   int cell_width_override_ = 0;  // 0 means auto-detect
   int cell_height_override_ = 0; // 0 means auto-detect
+  int tmux_cell_width_ = 0;      // 0 means tmux's guess (16x32)
+  int tmux_cell_height_ = 0;
   std::string graphics_protocol_ = "sixel"; // "sixel" or "kitty"
   bool show_internal_console_logs_ = false; // Hide Brow6el internal messages
   bool proxy_enabled_ = false;
