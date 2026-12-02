@@ -1,5 +1,6 @@
 #include "kitty_renderer.h"
 #include <algorithm>
+#include <cstdarg>
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
@@ -28,6 +29,81 @@ static bool g_kitty_partial_enabled = true;
 
 void KittyRenderer::setPartialUpdatesEnabled(bool enabled) {
   g_kitty_partial_enabled = enabled;
+}
+
+static bool g_tmux_passthrough = false;
+static int g_pane_top = 0;
+static int g_pane_left = 0;
+// Outer-terminal CUP sent inside every passthrough (see moveCursor)
+static std::string g_tmux_cursor = "\033[1;1H";
+
+void KittyRenderer::setTmuxPassthrough(bool enabled) {
+  g_tmux_passthrough = enabled;
+}
+
+void KittyRenderer::setPaneOffset(int pane_top, int pane_left) {
+  g_pane_top = pane_top;
+  g_pane_left = pane_left;
+  g_tmux_cursor = "\033[" + std::to_string(pane_top + 1) + ";" +
+                  std::to_string(pane_left + 1) + "H";
+}
+
+// tmux passthrough: "\033Ptmux;" + cursor position + payload, with every
+// ESC doubled, + "\033\\"
+static void writePassthrough(const std::string &payload) {
+  std::string out;
+  out.reserve(payload.size() + 16);
+  out += "\033Ptmux;";
+  for (char c : g_tmux_cursor + payload) {
+    if (c == '\033') {
+      out += '\033';
+    }
+    out += c;
+  }
+  out += "\033\\";
+  fwrite(out.data(), 1, out.size(), stdout);
+}
+
+void KittyRenderer::writeCommand(const std::string &command) {
+  if (g_tmux_passthrough) {
+    writePassthrough(command);
+  } else {
+    fwrite(command.data(), 1, command.size(), stdout);
+  }
+}
+
+void KittyRenderer::writeCommandf(const char *format, ...) {
+  char small[512];
+  va_list args;
+  va_start(args, format);
+  int n = vsnprintf(small, sizeof(small), format, args);
+  va_end(args);
+  if (n < 0) {
+    return;
+  }
+  if ((size_t)n < sizeof(small)) {
+    writeCommand(std::string(small, n));
+    return;
+  }
+  std::string big(n + 1, '\0');
+  va_start(args, format);
+  vsnprintf(&big[0], big.size(), format, args);
+  va_end(args);
+  big.resize(n);
+  writeCommand(big);
+}
+
+void KittyRenderer::moveCursor(int row, int col) {
+  if (g_tmux_passthrough) {
+    // tmux moves the outer cursor only when it next draws, and after every
+    // passthrough it resets the outer terminal (DECSTBM), homing the cursor.
+    // So the position has to travel inside each passthrough with the image
+    // command itself, including every chunk of a chunked transmission.
+    g_tmux_cursor = "\033[" + std::to_string(g_pane_top + row) + ";" +
+                    std::to_string(g_pane_left + col) + "H";
+  } else {
+    printf("\033[%d;%dH", row, col);
+  }
 }
 
 // Base frames sit below the patches; both stay below text (z < 0) and above
@@ -105,7 +181,7 @@ KittyRenderer::~KittyRenderer() {
   }
   // Clean up - delete all images
   std::lock_guard<std::mutex> lock(g_terminal_mutex);
-  printf("\033_Ga=d,d=a;\033\\");
+  KittyRenderer::writeCommand("\033_Ga=d,d=a;\033\\");
   reapSharedMemory(true);
   
   // Show terminal cursor again
@@ -218,7 +294,7 @@ void KittyRenderer::renderCropped(int exclude_bottom_rows) {
 void KittyRenderer::clear() {
   std::lock_guard<std::mutex> lock(g_terminal_mutex);
   printf("\033[2J\033[H");
-  printf("\033_Ga=d,d=a;\033\\");
+  KittyRenderer::writeCommand("\033_Ga=d,d=a;\033\\");
   fflush(stdout);
 }
 
@@ -246,8 +322,8 @@ void KittyRenderer::renderMonolithic(const unsigned char *buffer, int width,
     }
     printf("\033[2J\033[H"); // Clear screen to remove old text/status bar
     // Screen clear also removes images, so delete image IDs to force recreation
-    printf("\033_Ga=d,d=I,i=%u;\033\\", main_image_id_);
-    printf("\033_Ga=d,d=I,i=%u;\033\\", alt_image_id_);
+    writeCommandf("\033_Ga=d,d=I,i=%u;\033\\", main_image_id_);
+    writeCommandf("\033_Ga=d,d=I,i=%u;\033\\", alt_image_id_);
     fflush(stdout);
     deletePatches();
     force_clear_on_next_render_ = false;
@@ -261,11 +337,11 @@ void KittyRenderer::renderMonolithic(const unsigned char *buffer, int width,
   uint32_t previous_id = use_alt_buffer_ ? main_image_id_ : alt_image_id_;
   
   // Transmit to current buffer (old buffer stays visible during transmission)
-  printf("\033[H");
+  moveCursor(1, 1);
   transmitImage(buffer, width, 0, 0, width, height, current_id, kBaseZ);
 
   // The new frame covers everything: drop the previous frame and all patches
-  printf("\033_Ga=d,d=I,i=%u,q=2;\033\\", previous_id);
+  writeCommandf("\033_Ga=d,d=I,i=%u,q=2;\033\\", previous_id);
   deletePatches();
 
   // Move cursor to top-left
@@ -312,7 +388,7 @@ bool KittyRenderer::renderPartial(const unsigned char *buffer, int width,
 
   for (Patch &p : rects) {
     p.id = next_patch_id_++;
-    printf("\033[%d;%dH", p.y / cell_height_ + 1, p.x / cell_width_ + 1);
+    moveCursor(p.y / cell_height_ + 1, p.x / cell_width_ + 1);
     transmitImage(buffer, width, p.x, p.y, p.w, p.h, p.id,
                   kBaseZ + ++next_patch_z_);
 
@@ -323,7 +399,7 @@ bool KittyRenderer::renderPartial(const unsigned char *buffer, int width,
     };
     for (const Patch &old : patches_) {
       if (covered(old)) {
-        printf("\033_Ga=d,d=I,i=%u,q=2;\033\\", old.id);
+        writeCommandf("\033_Ga=d,d=I,i=%u,q=2;\033\\", old.id);
       }
     }
     patches_.erase(std::remove_if(patches_.begin(), patches_.end(), covered),
@@ -337,7 +413,7 @@ bool KittyRenderer::renderPartial(const unsigned char *buffer, int width,
 
 void KittyRenderer::deletePatches() {
   for (const Patch &p : patches_) {
-    printf("\033_Ga=d,d=I,i=%u,q=2;\033\\", p.id);
+    writeCommandf("\033_Ga=d,d=I,i=%u,q=2;\033\\", p.id);
   }
   patches_.clear();
   next_patch_z_ = 0;
@@ -402,13 +478,13 @@ void KittyRenderer::transmitImage(const unsigned char *buffer, int stride,
       // C=1: leave the cursor where it is
       // m=1/0: more chunks follow
       // q=2: quiet mode (no responses)
-      printf("\033_Ga=T,f=24,s=%d,v=%d,c=%d,r=%d,i=%u,z=%d,C=1,m=%d,q=2;%s\033\\",
+      writeCommandf("\033_Ga=T,f=24,s=%d,v=%d,c=%d,r=%d,i=%u,z=%d,C=1,m=%d,q=2;%s\033\\",
              width, height, cols, rows, image_id, z_index, last_chunk ? 0 : 1,
              chunk.c_str());
       first_chunk = false;
     } else {
       // Subsequent chunks only have m flag and data
-      printf("\033_Gm=%d;%s\033\\", last_chunk ? 0 : 1, chunk.c_str());
+      writeCommandf("\033_Gm=%d;%s\033\\", last_chunk ? 0 : 1, chunk.c_str());
     }
   }
   
@@ -462,7 +538,7 @@ bool KittyRenderer::transmitImageShm(const unsigned char *buffer, int stride,
 
   // t=s: terminal reads the pixels from shared memory, then unlinks it.
   // S= gives the exact size since macOS rounds shm objects up to a page.
-  printf("\033_Ga=T,t=s,f=32,s=%d,v=%d,S=%zu,c=%d,r=%d,i=%u,z=%d,C=1,q=2;%s\033\\",
+  writeCommandf("\033_Ga=T,t=s,f=32,s=%d,v=%d,S=%zu,c=%d,r=%d,i=%u,z=%d,C=1,q=2;%s\033\\",
          width, height, size, cols, rows, image_id, z_index, encoded.c_str());
 
   pending_shm_.push_back({name, std::chrono::steady_clock::now()});
@@ -554,11 +630,11 @@ void KittyRenderer::drawDialogOverlay(int start_row, int num_rows, uint32_t rgba
     
     if (first_chunk) {
       // First chunk: include all metadata and z=2 for above webpage (NO compression)
-      printf("\033_Ga=T,f=24,s=%d,v=%d,c=%d,r=%d,i=%u,z=2,m=%d,q=2;%s\033\\",
+      writeCommandf("\033_Ga=T,f=24,s=%d,v=%d,c=%d,r=%d,i=%u,z=2,m=%d,q=2;%s\033\\",
              overlay_width, overlay_height, cols, rows, overlay_id++, last_chunk ? 0 : 1, chunk.c_str());
       first_chunk = false;
     } else {
-      printf("\033_Gm=%d;%s\033\\", last_chunk ? 0 : 1, chunk.c_str());
+      writeCommandf("\033_Gm=%d;%s\033\\", last_chunk ? 0 : 1, chunk.c_str());
     }
   }
   

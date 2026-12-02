@@ -60,6 +60,20 @@ public:
   // the last full frame. On by default; BROW6EL_KITTY_PARTIAL=0 disables it.
   static void setPartialUpdatesEnabled(bool enabled);
 
+  // Inside tmux, wrap every graphics command in tmux's DCS passthrough so it
+  // reaches the outer terminal. pane_top/pane_left (0-based) locate this pane
+  // on the outer screen, since images are placed at the outer cursor.
+  static void setTmuxPassthrough(bool enabled);
+  static void setPaneOffset(int pane_top, int pane_left);
+
+  // Write one complete graphics command ("\033_G...\033\\") to stdout
+  static void writeCommand(const std::string &command);
+  static void writeCommandf(const char *format, ...)
+      __attribute__((format(printf, 1, 2)));
+  // Move the cursor to 1-based (row, col) of this pane before placing an
+  // image; through tmux this targets the outer terminal's cursor
+  static void moveCursor(int row, int col);
+
 private:
   void renderMonolithic(const unsigned char *buffer, int width, int height);
   bool renderPartial(const unsigned char *buffer, int width, int height,

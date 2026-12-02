@@ -1,4 +1,6 @@
 #include "terminal_detector.h"
+#include "profile_config.h"
+#include <cctype>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -16,12 +18,34 @@ TerminalInfo TerminalDetector::detect() {
 
   info.supports_sixel = checkSixelSupport();
   info.supports_kitty = checkKittySupport();
+  info.cell_size_known = true;
 
   int cols, rows;
   getTerminalSize(cols, rows);
 
   if (info.supports_sixel || info.supports_kitty) {
     querySixelGeometry(info.width, info.height);
+
+    // Inside tmux, CSI 14t is answered by tmux, which makes up 16x32-pixel
+    // cells unless it learned the outer terminal's real cell size
+    if (inTmux()) {
+      int cw = atoi(tmuxFormat("#{client_cell_width}").c_str());
+      int ch = atoi(tmuxFormat("#{client_cell_height}").c_str());
+      if (cw > 0 && ch > 0) {
+        info.width = cols * cw;
+        info.height = rows * ch;
+      } else {
+        info.cell_size_known = false;
+      }
+    }
+
+    // browser.conf cell_width/cell_height override the detected cell size
+    ProfileConfig &config = ProfileConfig::getInstance();
+    if (config.getCellWidth() > 0 && config.getCellHeight() > 0) {
+      info.width = cols * config.getCellWidth();
+      info.height = rows * config.getCellHeight();
+      info.cell_size_known = true;
+    }
 
     if (cols > 0 && rows > 0 && info.width > 0 && info.height > 0) {
       info.cell_width = info.width / cols;
@@ -103,10 +127,72 @@ bool TerminalDetector::checkSixelSupport() {
   return supported;
 }
 
+bool TerminalDetector::inTmux() {
+  const char *tmux = getenv("TMUX");
+  return tmux && *tmux;
+}
+
+std::string TerminalDetector::tmuxFormat(const char *format) {
+  // Target this pane explicitly; without -t tmux uses the active pane
+  std::string cmd = "tmux display-message -p";
+  const char *pane = getenv("TMUX_PANE");
+  if (pane && *pane == '%' && strspn(pane + 1, "0123456789") == strlen(pane + 1)) {
+    cmd += std::string(" -t '") + pane + "'";
+  }
+  cmd += std::string(" '") + format + "' 2>/dev/null";
+  FILE *p = popen(cmd.c_str(), "r");
+  if (!p) {
+    return "";
+  }
+  std::string out;
+  char buf[256];
+  while (fgets(buf, sizeof(buf), p)) {
+    out += buf;
+  }
+  pclose(p);
+  while (!out.empty() && (out.back() == '\n' || out.back() == '\r')) {
+    out.pop_back();
+  }
+  return out;
+}
+
+bool TerminalDetector::ensureTmuxPassthrough() {
+  std::string value = tmuxFormat("#{allow-passthrough}");
+  if (value == "on" || value == "all") {
+    return true;
+  }
+  // Turn it on for this pane only; the user's global setting is untouched
+  std::string cmd = "tmux set-option -p";
+  const char *pane = getenv("TMUX_PANE");
+  if (pane && *pane == '%' && strspn(pane + 1, "0123456789") == strlen(pane + 1)) {
+    cmd += std::string(" -t '") + pane + "'";
+  }
+  cmd += " allow-passthrough on >/dev/null 2>&1";
+  return system(cmd.c_str()) == 0;
+}
+
+bool TerminalDetector::checkKittySupportInTmux() {
+  // Replies to passthrough queries never come back through tmux, so go by
+  // the outer terminal tmux identified (XTVERSION), e.g. "WezTerm 2024..."
+  std::string type = tmuxFormat("#{client_termtype}");
+  std::string name = tmuxFormat("#{client_termname}");
+  for (char &c : type) c = tolower((unsigned char)c);
+  for (char &c : name) c = tolower((unsigned char)c);
+  return type.find("wezterm") != std::string::npos ||
+         type.find("kitty") != std::string::npos ||
+         type.find("ghostty") != std::string::npos ||
+         name.find("kitty") != std::string::npos ||
+         name.find("ghostty") != std::string::npos;
+}
+
 bool TerminalDetector::checkKittySupport() {
   // Check if stdin is actually a terminal
   if (!isatty(STDIN_FILENO)) {
     return false;
+  }
+
+  if (inTmux()) {
+    return checkKittySupportInTmux();
   }
 
   // Check TERM environment variable for known kitty-capable terminals
@@ -183,6 +269,12 @@ bool TerminalDetector::checkKittySupport() {
 
 bool TerminalDetector::checkKittyShmSupport() {
   if (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO)) {
+    return false;
+  }
+
+  // Through tmux the probe's reply never comes back, and the outer terminal
+  // may well be on another machine anyway
+  if (inTmux()) {
     return false;
   }
 

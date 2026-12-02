@@ -103,6 +103,19 @@ void continueHandler(int signum) {
 
 void requestShutdown() { g_running = false; }
 
+// Images placed through tmux passthrough land at the outer terminal's cursor,
+// so the renderer needs to know where this pane sits on the outer screen
+static void updateTmuxPaneOffset() {
+  if (!TerminalDetector::inTmux()) {
+    return;
+  }
+  int top = 0, left = 0;
+  if (sscanf(TerminalDetector::tmuxFormat("#{pane_top} #{pane_left}").c_str(),
+             "%d %d", &top, &left) == 2) {
+    KittyRenderer::setPaneOffset(top, left);
+  }
+}
+
 // Chromium reserves far more virtual address space than it ever commits (the
 // V8 sandbox alone reserves 1 TiB), so a soft RLIMIT_AS such as the ~30 GB
 // some shared servers set makes renderer processes die at startup and no page
@@ -370,8 +383,26 @@ int main(int argc, char *argv[]) {
   if (config.getGraphicsProtocol() == "kitty") {
     bool shm = TerminalDetector::checkKittyShmSupport();
     KittyRenderer::setSharedMemoryEnabled(shm);
+    bool tmux = TerminalDetector::inTmux();
+    if (tmux) {
+      if (!TerminalDetector::ensureTmuxPassthrough()) {
+        std::cout << "Warning: could not enable tmux allow-passthrough; "
+                     "add 'set -g allow-passthrough on' to ~/.tmux.conf"
+                  << std::endl;
+      }
+      KittyRenderer::setTmuxPassthrough(true);
+      updateTmuxPaneOffset();
+    }
     std::cout << "Kitty transmission: "
-              << (shm ? "shared memory" : "direct (base64)") << std::endl;
+              << (shm ? "shared memory" : "direct (base64)")
+              << (tmux ? " via tmux passthrough" : "") << std::endl;
+    if (!termInfo.cell_size_known) {
+      std::cout << "Note: tmux doesn't know the terminal's cell size, so "
+                << termInfo.cell_width << "x" << termInfo.cell_height
+                << " px is a guess. Set cell_width/cell_height in "
+                   "~/.brow6el/browser.conf if pages look too small or large."
+                << std::endl;
+    }
 
     // Escape hatch: BROW6EL_KITTY_PARTIAL=0 always sends full frames
     const char *partial_env = getenv("BROW6EL_KITTY_PARTIAL");
@@ -562,6 +593,7 @@ int main(int argc, char *argv[]) {
 
       // Re-detect terminal size
       TerminalInfo newInfo = TerminalDetector::detect();
+      updateTmuxPaneOffset();
 
       if ((newInfo.supports_sixel || newInfo.supports_kitty) && newInfo.width > 0 && newInfo.height > 0) {
         // Update browser client dimensions (will recalculate auto zoom if enabled)

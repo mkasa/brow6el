@@ -9,6 +9,9 @@ struct TerminalInfo {
   int cell_height;
   bool supports_sixel;
   bool supports_kitty;
+  // False when the pixel geometry is a guess (e.g. tmux doesn't know the
+  // outer terminal's cell size and no override is configured)
+  bool cell_size_known;
 };
 
 class TerminalDetector {
@@ -18,9 +21,18 @@ public:
   // memory (t=s). Only valid before the input handler starts reading stdin.
   static bool checkKittyShmSupport();
 
+  // tmux support: graphics must go through DCS passthrough, and queries
+  // sent that way are never answered, so ask tmux itself instead.
+  static bool inTmux();
+  // Expand a tmux format for this pane, e.g. "#{pane_top}"; "" on failure
+  static std::string tmuxFormat(const char *format);
+  // Make sure tmux forwards passthrough from this pane; false if it can't
+  static bool ensureTmuxPassthrough();
+
 private:
   static bool checkSixelSupport();
   static bool checkKittySupport();
+  static bool checkKittySupportInTmux();
   static void querySixelGeometry(int &width, int &height);
   static void getTerminalSize(int &cols, int &rows);
 };
