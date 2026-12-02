@@ -74,6 +74,11 @@ public:
   // image; through tmux this targets the outer terminal's cursor
   static void moveCursor(int row, int col);
 
+  // Delete this process's frames and overlay, and only those: other brow6el
+  // instances (e.g. in other tmux panes) share the terminal, and a=d,d=a
+  // would wipe their pages too. Patches are left to the renderer.
+  static void deleteOwnImages();
+
 private:
   void renderMonolithic(const unsigned char *buffer, int width, int height);
   bool renderPartial(const unsigned char *buffer, int width, int height,
@@ -94,7 +99,7 @@ private:
     int x, y, w, h;
   };
   std::vector<Patch> patches_;
-  uint32_t next_patch_id_ = 0x40000000;
+  uint32_t next_patch_id_;
   int next_patch_z_ = 0;
 
   // Shared-memory objects handed to the terminal. The terminal unlinks each
@@ -124,8 +129,8 @@ private:
   // Flag to force render even if buffer unchanged
   bool force_render_next_ = false;
   
-  // Image ID management
-  uint32_t next_image_id_;
+  // Image ID management. IDs come from a block reserved for this process
+  // (see imageIdBase in kitty_renderer.cpp).
   uint32_t main_image_id_;
   uint32_t alt_image_id_;  // Second buffer for double buffering
   bool use_alt_buffer_;    // Toggle between buffers

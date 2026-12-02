@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <iostream>
 #include <mutex>
+#include <random>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <termios.h>
@@ -106,6 +107,36 @@ void KittyRenderer::moveCursor(int row, int col) {
   }
 }
 
+// Image IDs. Every brow6el process draws to the same terminal when several
+// run in tmux panes, and Kitty image IDs are global to that terminal, so each
+// process takes a random block of 2^20 IDs (one of 4095; 0 is never used):
+//   base + 1, base + 2   the two double-buffered frames
+//   base + 3             the dialog overlay
+//   base + 16 ...        partial-update patches, cycling within the block
+static const uint32_t kIdBlockBits = 20;
+static const uint32_t kIdMainOffset = 1;
+static const uint32_t kIdAltOffset = 2;
+static const uint32_t kIdOverlayOffset = 3;
+static const uint32_t kIdFirstPatchOffset = 16;
+
+static uint32_t imageIdBase() {
+  static const uint32_t base = [] {
+    std::random_device rd;
+    uint32_t seed = rd() ^ ((uint32_t)getpid() * 2654435761u);
+    uint32_t blocks = (1u << (32 - kIdBlockBits)) - 1; // 4095
+    return (1 + seed % blocks) << kIdBlockBits;
+  }();
+  return base;
+}
+
+static uint32_t nextPatchId(uint32_t id) {
+  uint32_t offset = id - imageIdBase() + 1;
+  if (offset >= (1u << kIdBlockBits)) {
+    offset = kIdFirstPatchOffset;
+  }
+  return imageIdBase() + offset;
+}
+
 // Base frames sit below the patches; both stay below text (z < 0) and above
 // cell backgrounds (z > -1073741824)
 static const int kBaseZ = -1000;
@@ -164,8 +195,9 @@ KittyRenderer::KittyRenderer(int width, int height, int cell_width,
                              int cell_height)
     : width_(width), height_(height), cell_width_(cell_width),
       cell_height_(cell_height), tiled_rendering_enabled_(false),
-      next_image_id_(1), main_image_id_(0), alt_image_id_(0),
+      main_image_id_(0), alt_image_id_(0),
       use_alt_buffer_(false), last_rendered_height_(0) {
+  next_patch_id_ = imageIdBase() + kIdFirstPatchOffset;
   // Set global instance for dialog cropping
   setGlobalInstance(this);
   
@@ -179,9 +211,10 @@ KittyRenderer::~KittyRenderer() {
   if (g_kitty_renderer_instance == this) {
     setGlobalInstance(nullptr);
   }
-  // Clean up - delete all images
+  // Clean up - delete this process's images
   std::lock_guard<std::mutex> lock(g_terminal_mutex);
-  KittyRenderer::writeCommand("\033_Ga=d,d=a;\033\\");
+  deletePatches();
+  deleteOwnImages();
   reapSharedMemory(true);
   
   // Show terminal cursor again
@@ -294,8 +327,19 @@ void KittyRenderer::renderCropped(int exclude_bottom_rows) {
 void KittyRenderer::clear() {
   std::lock_guard<std::mutex> lock(g_terminal_mutex);
   printf("\033[2J\033[H");
-  KittyRenderer::writeCommand("\033_Ga=d,d=a;\033\\");
+  deletePatches();
+  deleteOwnImages();
   fflush(stdout);
+}
+
+void KittyRenderer::deleteOwnImages() {
+  // The frames and the overlay have fixed IDs. Patches belong to the live
+  // renderer, which drops them under the terminal lock with its next full
+  // frame (or in clear() and its destructor); touching its list from here,
+  // possibly on another thread, would race with rendering.
+  for (uint32_t offset : {kIdMainOffset, kIdAltOffset, kIdOverlayOffset}) {
+    writeCommandf("\033_Ga=d,d=I,i=%u,q=2;\033\\", imageIdBase() + offset);
+  }
 }
 
 void KittyRenderer::renderMonolithic(const unsigned char *buffer, int width,
@@ -305,8 +349,8 @@ void KittyRenderer::renderMonolithic(const unsigned char *buffer, int width,
   
   if (main_image_id_ == 0) {
     // First render: allocate both buffer IDs and clear screen
-    main_image_id_ = next_image_id_++;
-    alt_image_id_ = next_image_id_++;
+    main_image_id_ = imageIdBase() + kIdMainOffset;
+    alt_image_id_ = imageIdBase() + kIdAltOffset;
     printf("\033[2J\033[H");
     fflush(stdout);
     last_rendered_height_ = height;
@@ -387,7 +431,8 @@ bool KittyRenderer::renderPartial(const unsigned char *buffer, int width,
   }
 
   for (Patch &p : rects) {
-    p.id = next_patch_id_++;
+    p.id = next_patch_id_;
+    next_patch_id_ = nextPatchId(next_patch_id_);
     moveCursor(p.y / cell_height_ + 1, p.x / cell_width_ + 1);
     transmitImage(buffer, width, p.x, p.y, p.w, p.h, p.id,
                   kBaseZ + ++next_patch_z_);
@@ -619,7 +664,7 @@ void KittyRenderer::drawDialogOverlay(int start_row, int num_rows, uint32_t rgba
   const size_t chunk_size = 4096;
   size_t offset = 0;
   bool first_chunk = true;
-  static uint32_t overlay_id = 1000000; // Use high ID to avoid conflicts
+  const uint32_t overlay_id = imageIdBase() + kIdOverlayOffset;
   
   while (offset < encoded.size()) {
     size_t remaining = encoded.size() - offset;
@@ -631,7 +676,7 @@ void KittyRenderer::drawDialogOverlay(int start_row, int num_rows, uint32_t rgba
     if (first_chunk) {
       // First chunk: include all metadata and z=2 for above webpage (NO compression)
       writeCommandf("\033_Ga=T,f=24,s=%d,v=%d,c=%d,r=%d,i=%u,z=2,m=%d,q=2;%s\033\\",
-             overlay_width, overlay_height, cols, rows, overlay_id++, last_chunk ? 0 : 1, chunk.c_str());
+             overlay_width, overlay_height, cols, rows, overlay_id, last_chunk ? 0 : 1, chunk.c_str());
       first_chunk = false;
     } else {
       writeCommandf("\033_Gm=%d;%s\033\\", last_chunk ? 0 : 1, chunk.c_str());

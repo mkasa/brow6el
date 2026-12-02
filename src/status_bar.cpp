@@ -49,8 +49,8 @@ static void prepareDialogArea(int dialog_rows) {
 static void prepareDialogArea() {
   ProfileConfig &config = ProfileConfig::getInstance();
   if (config.getGraphicsProtocol() == "kitty") {
-    // Just delete all images
-    KittyRenderer::writeCommand("\033_Ga=d,d=a;\033\\");
+    // Just delete all of this process's images
+    KittyRenderer::deleteOwnImages();
     fflush(stdout);
   }
 }
@@ -69,8 +69,8 @@ static void cropKittyImageForDialog(int start_row, int num_rows) {
     return; // Not using Kitty
   }
   
-  // Delete all images
-  KittyRenderer::writeCommand("\033_Ga=d,d=a;\033\\");
+  // Delete all of this process's images
+  KittyRenderer::deleteOwnImages();
   fflush(stdout);
   
   // Note: Cropped re-render would require access to renderer instance
@@ -112,8 +112,8 @@ void StatusBar::clear(bool redraw_title) {
   ProfileConfig &config = ProfileConfig::getInstance();
   if (config.getGraphicsProtocol() == "kitty") {
     std::cout << "\033[2J\033[H" << std::flush;
-    // Delete all images
-    KittyRenderer::writeCommand("\033_Ga=d,d=a;\033\\");
+    // Delete all of this process's images
+    KittyRenderer::deleteOwnImages();
     fflush(stdout);
     
     // Small delay to ensure terminal processes clear before re-rendering
