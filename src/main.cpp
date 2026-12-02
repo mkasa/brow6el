@@ -183,12 +183,26 @@ static void updateTmuxPaneOffset() {
 // processes inherit it.
 static void raiseAddressSpaceLimit() {
   struct rlimit rl;
-  if (getrlimit(RLIMIT_AS, &rl) != 0 || rl.rlim_cur == RLIM_INFINITY ||
-      rl.rlim_cur == rl.rlim_max) {
+  if (getrlimit(RLIMIT_AS, &rl) != 0 || rl.rlim_cur == RLIM_INFINITY) {
     return;
   }
-  rl.rlim_cur = rl.rlim_max;
-  setrlimit(RLIMIT_AS, &rl);
+  if (rl.rlim_cur != rl.rlim_max) {
+    rl.rlim_cur = rl.rlim_max;
+    setrlimit(RLIMIT_AS, &rl);
+  }
+}
+
+// Called in the browser process only (subprocesses share the terminal)
+static void warnIfAddressSpaceLimited() {
+  struct rlimit rl;
+  if (getrlimit(RLIMIT_AS, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY) {
+    std::cout << "Warning: virtual memory is limited to "
+              << ((unsigned long long)rl.rlim_cur >> 30)
+              << " GB (hard ulimit -v), and brow6el cannot raise it. Pages "
+                 "may fail to render; Chromium reserves far more address "
+                 "space than it uses."
+              << std::endl;
+  }
 }
 
 int main(int argc, char *argv[]) {
@@ -229,7 +243,7 @@ int main(int argc, char *argv[]) {
       std::cout << "  --sixel             Use sixel graphics protocol\n";
       std::cout << "  --kitty             Use kitty graphics protocol\n";
       std::cout << "  --force-sixel       Force sixel graphics protocol (ignore detection)\n";
-      std::cout << "  --force-kitty       Force kitty graphics protocol (ignore detection)\n";
+      std::cout << "  --force-kitty       Use kitty graphics protocol; quit if unsupported\n";
       std::cout << "  --version           Show version information\n\n";
       std::cout << "Vim-Style Modal Control:\n";
       std::cout << "  STANDARD mode (default) - Single-key commands:\n";
@@ -339,6 +353,7 @@ int main(int argc, char *argv[]) {
   if (exit_code >= 0) {
     return exit_code;
   }
+  warnIfAddressSpaceLimited();
 
   // Only main process continues from here
 
@@ -407,10 +422,17 @@ int main(int argc, char *argv[]) {
   std::string graphics_protocol = config.getGraphicsProtocol();
   bool has_graphics_support = false;
   
-  if (force_graphics) {
+  if (force_graphics && graphics_protocol == "kitty" &&
+      !termInfo.supports_kitty) {
+    // The renderer would otherwise quietly fall back to sixel
+    std::cout << "Error: --force-kitty was given, but this terminal does not "
+                 "support the Kitty graphics protocol"
+              << std::endl;
+    return 1;
+  } else if (force_graphics) {
     has_graphics_support = true;
     if (graphics_protocol == "kitty") {
-      std::cout << "Forcing Kitty protocol (ignoring detection)" << std::endl;
+      std::cout << "Forcing Kitty protocol" << std::endl;
     } else {
       std::cout << "Forcing Sixel protocol (ignoring detection)" << std::endl;
     }

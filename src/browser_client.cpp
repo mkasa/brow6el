@@ -11,6 +11,7 @@
 #include <sstream>
 #include <thread>
 #include <chrono>
+#include <sys/resource.h>
 #include <unistd.h>
 #include <cmath>
 
@@ -1219,6 +1220,52 @@ void BrowserClient::HandleFileDialogResponse(const std::string &file_path) {
 
   if (browser_ && browser_->GetHost()) {
     browser_->GetHost()->Invalidate(PET_VIEW);
+  }
+}
+
+void BrowserClient::OnRenderProcessTerminated(CefRefPtr<CefBrowser> browser,
+                                              TerminationStatus status,
+                                              int error_code,
+                                              const CefString &error_string) {
+  LOGB("OnRenderProcessTerminated: status=" << status << " code=" << error_code
+       << " " << error_string.ToString());
+
+  // A virtual-memory limit (ulimit -v) makes Chromium's up-front address
+  // space reservations fail, which shows up as a crash rather than as OOM
+  std::string limit_hint;
+  struct rlimit rl;
+  if (getrlimit(RLIMIT_AS, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY) {
+    limit_hint = " Virtual memory is limited to " +
+                 std::to_string((unsigned long long)rl.rlim_cur >> 30) +
+                 " GB (ulimit -v); Chromium may need more.";
+  }
+
+  std::string what;
+  switch (status) {
+  case TS_PROCESS_OOM:
+    what = "ran out of memory";
+    break;
+  case TS_PROCESS_CRASHED:
+    what = "crashed";
+    break;
+  case TS_PROCESS_WAS_KILLED:
+    what = "was killed (possibly by the out-of-memory killer)";
+    break;
+  case TS_LAUNCH_FAILED:
+    what = "could not be started";
+    break;
+  default:
+    what = "exited unexpectedly (code " + std::to_string(error_code) + ")";
+    break;
+  }
+  std::string message = "⚠ The page renderer " + what + ". Press r to reload." +
+                        (status == TS_PROCESS_OOM ||
+                                 status == TS_PROCESS_CRASHED ||
+                                 status == TS_LAUNCH_FAILED
+                             ? limit_hint
+                             : std::string());
+  if (status_bar_) {
+    status_bar_->showMessage(message);
   }
 }
 

@@ -125,7 +125,12 @@ public:
                             const std::vector<CefString> &accept_descriptions,
                             CefRefPtr<CefFileDialogCallback> callback) override;
 
-  // CefRequestHandler method
+  // CefRequestHandler methods
+  // Tell the user when the page's renderer process dies (out of memory,
+  // crash, ...): otherwise the screen just stops updating
+  void OnRenderProcessTerminated(CefRefPtr<CefBrowser> browser,
+                                 TerminationStatus status, int error_code,
+                                 const CefString &error_string) override;
   virtual bool GetAuthCredentials(CefRefPtr<CefBrowser> browser,
                                   const CefString &origin_url,
                                   bool isProxy,
