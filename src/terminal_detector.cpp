@@ -169,6 +169,65 @@ bool TerminalDetector::ensureTmuxPassthrough() {
   return system(cmd.c_str()) == 0;
 }
 
+std::string TerminalDetector::terminalVersion() {
+  if (inTmux()) {
+    return tmuxFormat("#{client_termtype}");
+  }
+  if (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO)) {
+    return "";
+  }
+
+  struct termios old_tio, new_tio;
+  if (tcgetattr(STDIN_FILENO, &old_tio) != 0) {
+    return "";
+  }
+  new_tio = old_tio;
+  new_tio.c_lflag &= ~(ICANON | ECHO);
+  tcsetattr(STDIN_FILENO, TCSANOW, &new_tio);
+
+  // XTVERSION, then DA1 as a sentinel every terminal answers, so terminals
+  // that ignore XTVERSION don't cost the whole timeout
+  printf("\033[>0q\033[c");
+  fflush(stdout);
+
+  std::string response;
+  char buf[256];
+  for (int attempt = 0; attempt < 5; attempt++) {
+    fd_set fds;
+    FD_ZERO(&fds);
+    FD_SET(STDIN_FILENO, &fds);
+    struct timeval tv = {0, 200000};
+    if (select(STDIN_FILENO + 1, &fds, NULL, NULL, &tv) <= 0) {
+      break;
+    }
+    ssize_t n = read(STDIN_FILENO, buf, sizeof(buf));
+    if (n <= 0) {
+      break;
+    }
+    response.append(buf, n);
+    // DA1 reply ends in 'c' after "\033[?"; once it's in, we're done
+    size_t da = response.find("\033[?");
+    if (da != std::string::npos && response.find('c', da) != std::string::npos) {
+      break;
+    }
+  }
+
+  tcsetattr(STDIN_FILENO, TCSANOW, &old_tio);
+  tcflush(STDIN_FILENO, TCIFLUSH);
+
+  // Reply: DCS > | text ST
+  size_t start = response.find("\033P>|");
+  if (start == std::string::npos) {
+    return "";
+  }
+  start += 4;
+  size_t end = response.find("\033\\", start);
+  if (end == std::string::npos) {
+    return "";
+  }
+  return response.substr(start, end - start);
+}
+
 bool TerminalDetector::checkKittySupportInTmux() {
   // Replies to passthrough queries never come back through tmux, so go by
   // the outer terminal tmux identified (XTVERSION), e.g. "WezTerm 2024..."

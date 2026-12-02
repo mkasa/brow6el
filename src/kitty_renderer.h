@@ -64,6 +64,11 @@ public:
   // reaches the outer terminal. pane_top/pane_left (0-based) locate this pane
   // on the outer screen, since images are placed at the outer cursor.
   static void setTmuxPassthrough(bool enabled);
+
+  // Show images through Kitty Unicode placeholders (U=1) instead of placing
+  // them at the cursor. Needs terminal support (kitty, Ghostty, ...).
+  static void setUnicodePlaceholders(bool enabled);
+  static bool unicodePlaceholders();
   static void setPaneOffset(int pane_top, int pane_left);
 
   // Write one complete graphics command ("\033_G...\033\\") to stdout

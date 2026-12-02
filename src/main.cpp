@@ -16,7 +16,9 @@
 #include "version.h"
 #include <chrono>
 #include <fcntl.h>
+#include <cctype>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -478,6 +480,26 @@ int main(int argc, char *argv[]) {
     std::cout << "Kitty transmission: "
               << (shm ? "shared memory" : "direct (base64)")
               << (tmux ? " via tmux passthrough" : "") << std::endl;
+
+    // Unicode placeholders: kitty and Ghostty implement them; WezTerm only
+    // in the mkasa fork, whose version string says so. BROW6EL_KITTY_
+    // PLACEHOLDERS=1/0 overrides the guess either way.
+    std::string version = TerminalDetector::terminalVersion();
+    std::string lower = version;
+    for (char &c : lower) c = tolower((unsigned char)c);
+    bool placeholders =
+        lower.find("kitty") != std::string::npos ||
+        lower.find("ghostty") != std::string::npos ||
+        (lower.find("wezterm") != std::string::npos &&
+         lower.find("mkasa") != std::string::npos);
+    const char *ph_env = getenv("BROW6EL_KITTY_PLACEHOLDERS");
+    if (ph_env && *ph_env) {
+      placeholders = strcmp(ph_env, "0") != 0;
+    }
+    KittyRenderer::setUnicodePlaceholders(placeholders);
+    std::cout << "Kitty placement: "
+              << (placeholders ? "Unicode placeholders" : "at cursor")
+              << (version.empty() ? "" : " (" + version + ")") << std::endl;
     if (!termInfo.cell_size_known) {
       std::cout << "Note: tmux doesn't know the terminal's cell size, so "
                 << termInfo.cell_width << "x" << termInfo.cell_height

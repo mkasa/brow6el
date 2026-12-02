@@ -32,6 +32,108 @@ void KittyRenderer::setPartialUpdatesEnabled(bool enabled) {
   g_kitty_partial_enabled = enabled;
 }
 
+// Unicode placeholders (U=1): images are uploaded as virtual placements and
+// shown by printing U+10EEEE placeholder characters in the cells they cover,
+// with the image ID as the foreground colour. The terminal (and tmux) then
+// treat the picture like text: it scrolls, clips to its pane and disappears
+// with the text around it instead of lingering as a free-floating overlay.
+static bool g_placeholders = false;
+
+void KittyRenderer::setUnicodePlaceholders(bool enabled) {
+  g_placeholders = enabled;
+}
+
+bool KittyRenderer::unicodePlaceholders() { return g_placeholders; }
+
+// Row/column diacritics from the Kitty spec (gen/rowcolumn-diacritics.txt):
+// the Nth entry marks row or column N of a placeholder cell
+static const uint32_t kDiacritics[] = {
+    0x0305, 0x030D, 0x030E, 0x0310, 0x0312, 0x033D, 0x033E, 0x033F,
+    0x0346, 0x034A, 0x034B, 0x034C, 0x0350, 0x0351, 0x0352, 0x0357,
+    0x035B, 0x0363, 0x0364, 0x0365, 0x0366, 0x0367, 0x0368, 0x0369,
+    0x036A, 0x036B, 0x036C, 0x036D, 0x036E, 0x036F, 0x0483, 0x0484,
+    0x0485, 0x0486, 0x0487, 0x0592, 0x0593, 0x0594, 0x0595, 0x0597,
+    0x0598, 0x0599, 0x059C, 0x059D, 0x059E, 0x059F, 0x05A0, 0x05A1,
+    0x05A8, 0x05A9, 0x05AB, 0x05AC, 0x05AF, 0x05C4, 0x0610, 0x0611,
+    0x0612, 0x0613, 0x0614, 0x0615, 0x0616, 0x0617, 0x0657, 0x0658,
+    0x0659, 0x065A, 0x065B, 0x065D, 0x065E, 0x06D6, 0x06D7, 0x06D8,
+    0x06D9, 0x06DA, 0x06DB, 0x06DC, 0x06DF, 0x06E0, 0x06E1, 0x06E2,
+    0x06E4, 0x06E7, 0x06E8, 0x06EB, 0x06EC, 0x0730, 0x0732, 0x0733,
+    0x0735, 0x0736, 0x073A, 0x073D, 0x073F, 0x0740, 0x0741, 0x0743,
+    0x0745, 0x0747, 0x0749, 0x074A, 0x07EB, 0x07EC, 0x07ED, 0x07EE,
+    0x07EF, 0x07F0, 0x07F1, 0x07F3, 0x0816, 0x0817, 0x0818, 0x0819,
+    0x081B, 0x081C, 0x081D, 0x081E, 0x081F, 0x0820, 0x0821, 0x0822,
+    0x0823, 0x0825, 0x0826, 0x0827, 0x0829, 0x082A, 0x082B, 0x082C,
+    0x082D, 0x0951, 0x0953, 0x0954, 0x0F82, 0x0F83, 0x0F86, 0x0F87,
+    0x135D, 0x135E, 0x135F, 0x17DD, 0x193A, 0x1A17, 0x1A75, 0x1A76,
+    0x1A77, 0x1A78, 0x1A79, 0x1A7A, 0x1A7B, 0x1A7C, 0x1B6B, 0x1B6D,
+    0x1B6E, 0x1B6F, 0x1B70, 0x1B71, 0x1B72, 0x1B73, 0x1CD0, 0x1CD1,
+    0x1CD2, 0x1CDA, 0x1CDB, 0x1CE0, 0x1DC0, 0x1DC1, 0x1DC3, 0x1DC4,
+    0x1DC5, 0x1DC6, 0x1DC7, 0x1DC8, 0x1DC9, 0x1DCB, 0x1DCC, 0x1DD1,
+    0x1DD2, 0x1DD3, 0x1DD4, 0x1DD5, 0x1DD6, 0x1DD7, 0x1DD8, 0x1DD9,
+    0x1DDA, 0x1DDB, 0x1DDC, 0x1DDD, 0x1DDE, 0x1DDF, 0x1DE0, 0x1DE1,
+    0x1DE2, 0x1DE3, 0x1DE4, 0x1DE5, 0x1DE6, 0x1DFE, 0x20D0, 0x20D1,
+    0x20D4, 0x20D5, 0x20D6, 0x20D7, 0x20DB, 0x20DC, 0x20E1, 0x20E7,
+    0x20E9, 0x20F0, 0x2CEF, 0x2CF0, 0x2CF1, 0x2DE0, 0x2DE1, 0x2DE2,
+    0x2DE3, 0x2DE4, 0x2DE5, 0x2DE6, 0x2DE7, 0x2DE8, 0x2DE9, 0x2DEA,
+    0x2DEB, 0x2DEC, 0x2DED, 0x2DEE, 0x2DEF, 0x2DF0, 0x2DF1, 0x2DF2,
+    0x2DF3, 0x2DF4, 0x2DF5, 0x2DF6, 0x2DF7, 0x2DF8, 0x2DF9, 0x2DFA,
+    0x2DFB, 0x2DFC, 0x2DFD, 0x2DFE, 0x2DFF, 0xA66F, 0xA67C, 0xA67D,
+    0xA6F0, 0xA6F1, 0xA8E0, 0xA8E1, 0xA8E2, 0xA8E3, 0xA8E4, 0xA8E5,
+    0xA8E6, 0xA8E7, 0xA8E8, 0xA8E9, 0xA8EA, 0xA8EB, 0xA8EC, 0xA8ED,
+    0xA8EE, 0xA8EF, 0xA8F0, 0xA8F1, 0xAAB0, 0xAAB2, 0xAAB3, 0xAAB7,
+    0xAAB8, 0xAABE, 0xAABF, 0xAAC1, 0xFE20, 0xFE21, 0xFE22, 0xFE23,
+    0xFE24, 0xFE25, 0xFE26, 0x10A0F, 0x10A38, 0x1D185, 0x1D186, 0x1D187,
+    0x1D188, 0x1D189, 0x1D1AA, 0x1D1AB, 0x1D1AC, 0x1D1AD, 0x1D242, 0x1D243,
+    0x1D244,
+};
+static const int kNumDiacritics = sizeof(kDiacritics) / sizeof(kDiacritics[0]);
+
+static void appendUtf8(std::string &out, uint32_t cp) {
+  if (cp < 0x80) {
+    out += (char)cp;
+  } else if (cp < 0x800) {
+    out += (char)(0xC0 | (cp >> 6));
+    out += (char)(0x80 | (cp & 0x3F));
+  } else if (cp < 0x10000) {
+    out += (char)(0xE0 | (cp >> 12));
+    out += (char)(0x80 | ((cp >> 6) & 0x3F));
+    out += (char)(0x80 | (cp & 0x3F));
+  } else {
+    out += (char)(0xF0 | (cp >> 18));
+    out += (char)(0x80 | ((cp >> 12) & 0x3F));
+    out += (char)(0x80 | ((cp >> 6) & 0x3F));
+    out += (char)(0x80 | (cp & 0x3F));
+  }
+}
+
+// Fill the cols x rows cells at 0-based (col0, row0) with placeholders for
+// image_id. Only the first cell of each row carries diacritics (row r,
+// column 0); the rest inherit row and column+1 from their left neighbour.
+// IDs fit in 24 bits, so the colour alone identifies the image.
+static void writePlaceholders(uint32_t image_id, int col0, int row0, int cols,
+                              int rows) {
+  std::string out;
+  out.reserve((size_t)rows * (cols * 4 + 48));
+  char sgr[64];
+  snprintf(sgr, sizeof(sgr), "\033[38;2;%u;%u;%um", (image_id >> 16) & 0xFF,
+           (image_id >> 8) & 0xFF, image_id & 0xFF);
+  for (int r = 0; r < rows && r < kNumDiacritics; r++) {
+    out += "\033[" + std::to_string(row0 + r + 1) + ";" +
+           std::to_string(col0 + 1) + "H";
+    out += sgr;
+    for (int c = 0; c < cols; c++) {
+      appendUtf8(out, 0x10EEEE);
+      if (c == 0) {
+        appendUtf8(out, kDiacritics[r]);
+        appendUtf8(out, kDiacritics[0]);
+      }
+    }
+    out += "\033[39m";
+  }
+  fwrite(out.data(), 1, out.size(), stdout);
+}
+
 static bool g_tmux_passthrough = false;
 static int g_pane_top = 0;
 static int g_pane_left = 0;
@@ -109,11 +211,13 @@ void KittyRenderer::moveCursor(int row, int col) {
 
 // Image IDs. Every brow6el process draws to the same terminal when several
 // run in tmux panes, and Kitty image IDs are global to that terminal, so each
-// process takes a random block of 2^20 IDs (one of 4095; 0 is never used):
+// process takes a random block of 2^12 IDs (one of 4095; 0 is never used).
+// All IDs stay below 2^24 so a placeholder's colour can carry the whole ID:
 //   base + 1, base + 2   the two double-buffered frames
 //   base + 3             the dialog overlay
 //   base + 16 ...        partial-update patches, cycling within the block
-static const uint32_t kIdBlockBits = 20;
+static const uint32_t kIdBlockBits = 12;
+static const uint32_t kIdBits = 24;
 static const uint32_t kIdMainOffset = 1;
 static const uint32_t kIdAltOffset = 2;
 static const uint32_t kIdOverlayOffset = 3;
@@ -123,7 +227,7 @@ static uint32_t imageIdBase() {
   static const uint32_t base = [] {
     std::random_device rd;
     uint32_t seed = rd() ^ ((uint32_t)getpid() * 2654435761u);
-    uint32_t blocks = (1u << (32 - kIdBlockBits)) - 1; // 4095
+    uint32_t blocks = (1u << (kIdBits - kIdBlockBits)) - 1; // 4095
     return (1 + seed % blocks) << kIdBlockBits;
   }();
   return base;
@@ -383,6 +487,12 @@ void KittyRenderer::renderMonolithic(const unsigned char *buffer, int width,
   // Transmit to current buffer (old buffer stays visible during transmission)
   moveCursor(1, 1);
   transmitImage(buffer, width, 0, 0, width, height, current_id, kBaseZ);
+  if (g_placeholders) {
+    // Point every cell at the new frame; inside the synchronized update this
+    // swaps frames at once, and also repaints cells that text overwrote
+    writePlaceholders(current_id, 0, 0, (width + cell_width_ - 1) / cell_width_,
+                      (height + cell_height_ - 1) / cell_height_);
+  }
 
   // The new frame covers everything: drop the previous frame and all patches
   writeCommandf("\033_Ga=d,d=I,i=%u,q=2;\033\\", previous_id);
@@ -436,6 +546,11 @@ bool KittyRenderer::renderPartial(const unsigned char *buffer, int width,
     moveCursor(p.y / cell_height_ + 1, p.x / cell_width_ + 1);
     transmitImage(buffer, width, p.x, p.y, p.w, p.h, p.id,
                   kBaseZ + ++next_patch_z_);
+    if (g_placeholders) {
+      writePlaceholders(p.id, p.x / cell_width_, p.y / cell_height_,
+                        (p.w + cell_width_ - 1) / cell_width_,
+                        (p.h + cell_height_ - 1) / cell_height_);
+    }
 
     // Older patches hidden entirely under this one are no longer needed
     auto covered = [&p](const Patch &old) {
@@ -480,16 +595,23 @@ void KittyRenderer::transmitImage(const unsigned char *buffer, int stride,
     return;
   }
 
+  // With placeholders the terminal fits the image into its cells keeping the
+  // aspect ratio, so pad it to whole cells (black) to keep it pixel-aligned
+  int src_width = width, src_height = height;
+  if (g_placeholders) {
+    width = cols * cell_width_;
+    height = rows * cell_height_;
+  }
+
   // Convert BGRA to RGB (skip alpha channel to reduce bandwidth by 25%)
-  size_t rgb_size = width * height * 3;
-  std::vector<unsigned char> rgb_buffer(rgb_size);
-  
-  unsigned char* dst = rgb_buffer.data();
+  size_t rgb_size = (size_t)width * height * 3;
+  std::vector<unsigned char> rgb_buffer(rgb_size, 0);
   
   // Optimized BGRA->RGB conversion
-  for (int row = 0; row < height; row++) {
+  for (int row = 0; row < src_height; row++) {
     const unsigned char *src = buffer + ((size_t)(y + row) * stride + x) * 4;
-    for (int i = 0; i < width; i++, dst += 3) {
+    unsigned char *dst = rgb_buffer.data() + (size_t)row * width * 3;
+    for (int i = 0; i < src_width; i++, dst += 3) {
       dst[0] = src[i * 4 + 2]; // R
       dst[1] = src[i * 4 + 1]; // G
       dst[2] = src[i * 4 + 0]; // B
@@ -523,9 +645,16 @@ void KittyRenderer::transmitImage(const unsigned char *buffer, int stride,
       // C=1: leave the cursor where it is
       // m=1/0: more chunks follow
       // q=2: quiet mode (no responses)
-      writeCommandf("\033_Ga=T,f=24,s=%d,v=%d,c=%d,r=%d,i=%u,z=%d,C=1,m=%d,q=2;%s\033\\",
-             width, height, cols, rows, image_id, z_index, last_chunk ? 0 : 1,
-             chunk.c_str());
+      // U=1: virtual placement, shown only where placeholders are printed
+      if (g_placeholders) {
+        writeCommandf("\033_Ga=T,U=1,f=24,s=%d,v=%d,c=%d,r=%d,i=%u,m=%d,q=2;%s\033\\",
+                      width, height, cols, rows, image_id, last_chunk ? 0 : 1,
+                      chunk.c_str());
+      } else {
+        writeCommandf("\033_Ga=T,f=24,s=%d,v=%d,c=%d,r=%d,i=%u,z=%d,C=1,m=%d,q=2;%s\033\\",
+                      width, height, cols, rows, image_id, z_index,
+                      last_chunk ? 0 : 1, chunk.c_str());
+      }
       first_chunk = false;
     } else {
       // Subsequent chunks only have m flag and data
@@ -547,6 +676,13 @@ bool KittyRenderer::transmitImageShm(const unsigned char *buffer, int stride,
   char name[32];
   snprintf(name, sizeof(name), "/b6el-%d-%u", (int)getpid(), shm_counter_++);
 
+  // Pad to whole cells for placeholders (see transmitImage)
+  int src_width = width, src_height = height;
+  if (g_placeholders) {
+    width = cols * cell_width_;
+    height = rows * cell_height_;
+  }
+
   size_t size = (size_t)width * height * 4;
   int fd = shm_open(name, O_CREAT | O_EXCL | O_RDWR, 0600);
   if (fd < 0) {
@@ -566,11 +702,12 @@ bool KittyRenderer::transmitImageShm(const unsigned char *buffer, int stride,
 
   // CEF gives BGRA; Kitty's f=32 is RGBA. Force opaque alpha so transparent
   // page regions don't show the terminal background through.
-  uint32_t *dst = static_cast<uint32_t *>(map);
-  for (int row = 0; row < height; row++) {
+  // ftruncate zero-fills, so padding stays black (alpha 0 is fine there)
+  for (int row = 0; row < src_height; row++) {
     const uint32_t *src = reinterpret_cast<const uint32_t *>(buffer) +
                           (size_t)(y + row) * stride + x;
-    for (int i = 0; i < width; i++) {
+    uint32_t *dst = static_cast<uint32_t *>(map) + (size_t)row * width;
+    for (int i = 0; i < src_width; i++) {
       uint32_t p = src[i]; // little-endian: 0xAARRGGBB
       *dst++ = 0xFF000000u | ((p & 0x000000FFu) << 16) | (p & 0x0000FF00u) |
                ((p & 0x00FF0000u) >> 16);
@@ -583,8 +720,14 @@ bool KittyRenderer::transmitImageShm(const unsigned char *buffer, int stride,
 
   // t=s: terminal reads the pixels from shared memory, then unlinks it.
   // S= gives the exact size since macOS rounds shm objects up to a page.
-  writeCommandf("\033_Ga=T,t=s,f=32,s=%d,v=%d,S=%zu,c=%d,r=%d,i=%u,z=%d,C=1,q=2;%s\033\\",
-         width, height, size, cols, rows, image_id, z_index, encoded.c_str());
+  if (g_placeholders) {
+    writeCommandf("\033_Ga=T,U=1,t=s,f=32,s=%d,v=%d,S=%zu,c=%d,r=%d,i=%u,q=2;%s\033\\",
+                  width, height, size, cols, rows, image_id, encoded.c_str());
+  } else {
+    writeCommandf("\033_Ga=T,t=s,f=32,s=%d,v=%d,S=%zu,c=%d,r=%d,i=%u,z=%d,C=1,q=2;%s\033\\",
+                  width, height, size, cols, rows, image_id, z_index,
+                  encoded.c_str());
+  }
 
   pending_shm_.push_back({name, std::chrono::steady_clock::now()});
   return true;
