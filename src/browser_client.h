@@ -148,6 +148,15 @@ public:
   StatusBar *GetStatusBar() { return status_bar_.get(); }
   bool IsKittyRenderer() const;
   void Resize(int width, int height, int cell_width, int cell_height);
+
+  // Zoom multiplier for default_zoom_behavior=auto, from the terminal's cell
+  // size and the rendering resolution (0.25x to 3.0x)
+  static double ComputeAutoZoom(int cell_width, int cell_height, int width,
+                                int height);
+  // The zoom multiplier pages start at before any per-site override:
+  // zoom_level for "fixed", ComputeAutoZoom for "auto", 0 for "none"
+  static double DefaultZoomMultiplier(int cell_width, int cell_height,
+                                      int width, int height);
   void SetTiledRenderingEnabled(bool enabled) {
     if (renderer_)
       renderer_->setTiledRenderingEnabled(enabled);

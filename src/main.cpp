@@ -4,6 +4,7 @@
 #include "include/cef_browser.h"
 #include "include/cef_command_line.h"
 #include "include/cef_cookie.h"
+#include "include/cef_parser.h"
 #include "include/cef_preference.h"
 #include "include/cef_request_context.h"
 #include "include/cef_values.h"
@@ -15,7 +16,10 @@
 #include "version.h"
 #include <chrono>
 #include <fcntl.h>
+#include <cmath>
 #include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <iostream>
 #include <signal.h>
 #include <sys/resource.h>
@@ -102,6 +106,62 @@ void continueHandler(int signum) {
 }
 
 void requestShutdown() { g_running = false; }
+
+// Make pages start at the configured zoom. Chromium reads its default zoom
+// level ("partition.default_zoom_level", keyed "x" for the default storage
+// partition) only when it loads the profile and ignores later changes, so it
+// has to be in the profile's Preferences file before CefInitialize. Setting
+// the zoom per page in OnLoadEnd instead re-lays out every page right after
+// it is first drawn, which flickers.
+static void seedDefaultZoom(const std::string &cache_path, double cef_zoom) {
+  std::string prefs_path = cache_path + "/Preferences";
+  CefRefPtr<CefDictionaryValue> root;
+  {
+    std::ifstream in(prefs_path);
+    if (in) {
+      std::stringstream buf;
+      buf << in.rdbuf();
+      CefRefPtr<CefValue> parsed =
+          CefParseJSON(buf.str(), JSON_PARSER_ALLOW_TRAILING_COMMAS);
+      if (!parsed || parsed->GetType() != VTYPE_DICTIONARY) {
+        return; // Unreadable; leave Chromium's file alone
+      }
+      root = parsed->GetDictionary()->Copy(false);
+    }
+  }
+  if (!root) {
+    root = CefDictionaryValue::Create();
+  }
+
+  CefRefPtr<CefDictionaryValue> partition =
+      root->HasKey("partition") ? root->GetDictionary("partition")->Copy(false)
+                                : CefDictionaryValue::Create();
+  CefRefPtr<CefDictionaryValue> zoom =
+      partition->HasKey("default_zoom_level")
+          ? partition->GetDictionary("default_zoom_level")->Copy(false)
+          : CefDictionaryValue::Create();
+  zoom->SetDouble("x", cef_zoom);
+  partition->SetDictionary("default_zoom_level", zoom);
+  root->SetDictionary("partition", partition);
+
+  CefRefPtr<CefValue> value = CefValue::Create();
+  value->SetDictionary(root);
+  std::error_code ec;
+  std::filesystem::create_directories(cache_path, ec);
+  std::string tmp_path = prefs_path + ".brow6el-tmp";
+  {
+    std::ofstream out(tmp_path, std::ios::trunc);
+    if (!out) {
+      return;
+    }
+    out << CefWriteJSON(value, JSON_WRITER_DEFAULT).ToString();
+    if (!out) {
+      std::filesystem::remove(tmp_path, ec);
+      return;
+    }
+  }
+  std::filesystem::rename(tmp_path, prefs_path, ec);
+}
 
 // Images placed through tmux passthrough land at the outer terminal's cursor,
 // so the renderer needs to know where this pane sits on the outer screen
@@ -472,6 +532,15 @@ int main(int argc, char *argv[]) {
     }
   }
 
+  {
+    int cw = profile_config.getCellWidth() > 0 ? profile_config.getCellWidth()
+                                               : termInfo.cell_width;
+    int ch = profile_config.getCellHeight() > 0 ? profile_config.getCellHeight()
+                                                : termInfo.cell_height;
+    double zoom = BrowserClient::DefaultZoomMultiplier(
+        cw, ch, termInfo.width, termInfo.height);
+    seedDefaultZoom(cache_path, zoom > 0.0 ? std::log2(zoom) : 0.0);
+  }
 
   if (!CefInitialize(main_args, settings, app, nullptr)) {
     std::cerr << "Failed to initialize CEF" << std::endl;

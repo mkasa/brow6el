@@ -106,6 +106,45 @@ void BrowserClient::GetViewRect(CefRefPtr<CefBrowser> browser, CefRect &rect) {
   rect.height = height_;
 }
 
+double BrowserClient::ComputeAutoZoom(int cell_width, int cell_height,
+                                      int width, int height) {
+  const double reference_cell_height = 20.0;
+  const double reference_cell_width = 10.0;
+  const double reference_width = 1600.0; // Reference resolution
+  const double reference_height = 900.0;
+
+  // Factor 1: Cell size ratio (DPI)
+  double height_ratio = cell_height / reference_cell_height;
+  double width_ratio = cell_width / reference_cell_width;
+  double cell_zoom = (height_ratio * 0.7) + (width_ratio * 0.3);
+
+  // Factor 2: Resolution ratio (window size)
+  double res_height_ratio = height / reference_height;
+  double res_width_ratio = width / reference_width;
+  double res_zoom = (res_height_ratio * 0.5) + (res_width_ratio * 0.5);
+
+  // Combine both factors: 60% cell size, 40% resolution
+  double zoom_level = (cell_zoom * 0.6) + (res_zoom * 0.4);
+
+  // Apply bounds (0.25x to 3.0x)
+  if (zoom_level < 0.25) zoom_level = 0.25;
+  if (zoom_level > 3.0) zoom_level = 3.0;
+  return zoom_level;
+}
+
+double BrowserClient::DefaultZoomMultiplier(int cell_width, int cell_height,
+                                            int width, int height) {
+  ProfileConfig &config = ProfileConfig::getInstance();
+  std::string behavior = config.getDefaultZoomBehavior();
+  if (behavior == "auto") {
+    return ComputeAutoZoom(cell_width, cell_height, width, height);
+  }
+  if (behavior == "fixed") {
+    return config.getZoomLevel();
+  }
+  return 0.0;
+}
+
 void BrowserClient::Resize(int width, int height, int cell_width, int cell_height) {
   std::lock_guard<std::mutex> lock(render_mutex_);
   
@@ -123,27 +162,7 @@ void BrowserClient::Resize(int width, int height, int cell_width, int cell_heigh
     // 1. Terminal cell size (DPI adaptation)
     // 2. Rendering resolution (window size adaptation)
     
-    const double reference_cell_height = 20.0;
-    const double reference_cell_width = 10.0;
-    const double reference_width = 1600.0; // Reference resolution
-    const double reference_height = 900.0;
-    
-    // Factor 1: Cell size ratio (DPI)
-    double height_ratio = cell_height_ / reference_cell_height;
-    double width_ratio = cell_width_ / reference_cell_width;
-    double cell_zoom = (height_ratio * 0.7) + (width_ratio * 0.3);
-    
-    // Factor 2: Resolution ratio (window size)
-    double res_height_ratio = height / reference_height;
-    double res_width_ratio = width / reference_width;
-    double res_zoom = (res_height_ratio * 0.5) + (res_width_ratio * 0.5);
-    
-    // Combine both factors: 60% cell size, 40% resolution
-    double zoom_level = (cell_zoom * 0.6) + (res_zoom * 0.4);
-    
-    // Apply bounds (0.25x to 3.0x)
-    if (zoom_level < 0.25) zoom_level = 0.25;
-    if (zoom_level > 3.0) zoom_level = 3.0;
+    double zoom_level = ComputeAutoZoom(cell_width_, cell_height_, width, height);
     
     // Check for site-specific override
     std::string url = browser_->GetMainFrame()->GetURL().ToString();
@@ -359,27 +378,7 @@ void BrowserClient::OnLoadEnd(CefRefPtr<CefBrowser> browser,
       // Auto-calculate zoom based on:
       // 1. Terminal cell size (DPI adaptation)
       // 2. Rendering resolution (window size adaptation)
-      const double reference_cell_height = 20.0;
-      const double reference_cell_width = 10.0;
-      const double reference_width = 1600.0;
-      const double reference_height = 900.0;
-      
-      // Factor 1: Cell size ratio (DPI)
-      double height_ratio = cell_height_ / reference_cell_height;
-      double width_ratio = cell_width_ / reference_cell_width;
-      double cell_zoom = (height_ratio * 0.7) + (width_ratio * 0.3);
-      
-      // Factor 2: Resolution ratio (window size)
-      double res_height_ratio = height_ / reference_height;
-      double res_width_ratio = width_ / reference_width;
-      double res_zoom = (res_height_ratio * 0.5) + (res_width_ratio * 0.5);
-      
-      // Combine both factors: 60% cell size, 40% resolution
-      zoom_level = (cell_zoom * 0.6) + (res_zoom * 0.4);
-      
-      // Apply bounds (0.25x to 3.0x)
-      if (zoom_level < 0.25) zoom_level = 0.25;
-      if (zoom_level > 3.0) zoom_level = 3.0;
+      zoom_level = ComputeAutoZoom(cell_width_, cell_height_, width_, height_);
       
       // Check for site-specific override
       std::string domain;
@@ -431,7 +430,12 @@ void BrowserClient::OnLoadEnd(CefRefPtr<CefBrowser> browser,
       // Convert from multiplier to CEF zoom level
       // CEF uses log scale: level = log2(zoom_multiplier)
       double cef_zoom = std::log2(zoom_level);
-      browser_->GetHost()->SetZoomLevel(cef_zoom);
+      // Pages normally already start at this level (main.cpp seeds it as
+      // Chromium's default zoom); changing it now would re-layout the page
+      // right after its first frames and make the screen flicker
+      if (std::abs(browser_->GetHost()->GetZoomLevel() - cef_zoom) > 1e-6) {
+        browser_->GetHost()->SetZoomLevel(cef_zoom);
+      }
       // Update InputHandler's tracked zoom level
       if (input_handler_) {
         input_handler_->setZoomLevel(cef_zoom);
