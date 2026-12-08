@@ -108,13 +108,15 @@ static void appendUtf8(std::string &out, uint32_t cp) {
 }
 
 // Fill the cols x rows cells at 0-based (col0, row0) with placeholders for
-// image_id. Only the first cell of each row carries diacritics (row r,
-// column 0); the rest inherit row and column+1 from their left neighbour.
-// IDs fit in 24 bits, so the colour alone identifies the image.
+// image_id. Every cell carries its own row and column diacritics: a cell
+// without them inherits from its left neighbour, which stops being true once
+// a later patch overwrites the cells in between. Columns past the diacritics
+// table have to inherit. IDs fit in 24 bits, so the colour alone identifies
+// the image.
 static void writePlaceholders(uint32_t image_id, int col0, int row0, int cols,
                               int rows) {
   std::string out;
-  out.reserve((size_t)rows * (cols * 4 + 48));
+  out.reserve((size_t)rows * (cols * 12 + 48));
   char sgr[64];
   snprintf(sgr, sizeof(sgr), "\033[38;2;%u;%u;%um", (image_id >> 16) & 0xFF,
            (image_id >> 8) & 0xFF, image_id & 0xFF);
@@ -124,9 +126,9 @@ static void writePlaceholders(uint32_t image_id, int col0, int row0, int cols,
     out += sgr;
     for (int c = 0; c < cols; c++) {
       appendUtf8(out, 0x10EEEE);
-      if (c == 0) {
+      if (c < kNumDiacritics) {
         appendUtf8(out, kDiacritics[r]);
-        appendUtf8(out, kDiacritics[0]);
+        appendUtf8(out, kDiacritics[c]);
       }
     }
     out += "\033[39m";

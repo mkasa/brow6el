@@ -504,7 +504,8 @@ int main(int argc, char *argv[]) {
       std::cout << "Note: tmux doesn't know the terminal's cell size, so "
                 << termInfo.cell_width << "x" << termInfo.cell_height
                 << " px is a guess. Set tmux_cell_width/tmux_cell_height in "
-                   "~/.brow6el/browser.conf if pages look too small or large."
+                   "~/.brow6el/browser.conf if pages look too small or large, "
+                   "or if updated parts of a page are drawn slightly off."
                 << std::endl;
     }
 

@@ -21,13 +21,18 @@ public:
   // memory (t=s). Only valid before the input handler starts reading stdin.
   static bool checkKittyShmSupport();
 
-  // tmux support: graphics must go through DCS passthrough, and queries
-  // sent that way are never answered, so ask tmux itself instead.
+  // tmux support: graphics must go through DCS passthrough, and graphics
+  // queries sent that way are never answered, so ask tmux itself instead.
   static bool inTmux();
   // Expand a tmux format for this pane, e.g. "#{pane_top}"; "" on failure
   static std::string tmuxFormat(const char *format);
   // Make sure tmux forwards passthrough from this pane; false if it can't
   static bool ensureTmuxPassthrough();
+  // Ask the terminal outside tmux for its cell size in pixels (CSI 16 t
+  // through passthrough); false if it doesn't answer. Asks only once, and
+  // only while this pane is the active one, since that is where tmux
+  // delivers the reply.
+  static bool queryTmuxOuterCellSize(int &cell_width, int &cell_height);
 
   // The terminal's name and version, e.g. "WezTerm 20240203-110809-5046fc22"
   // (XTVERSION; inside tmux, what tmux learned about the outer terminal).

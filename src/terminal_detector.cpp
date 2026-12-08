@@ -37,6 +37,10 @@ TerminalInfo TerminalDetector::detect() {
         cw = config.getTmuxCellWidth();
         ch = config.getTmuxCellHeight();
       }
+      if (cw <= 0 || ch <= 0) {
+        // Last, ask the outer terminal itself
+        queryTmuxOuterCellSize(cw, ch);
+      }
       if (cw > 0 && ch > 0) {
         info.width = cols * cw;
         info.height = rows * ch;
@@ -49,9 +53,16 @@ TerminalInfo TerminalDetector::detect() {
       info.cell_width = info.width / cols;
       info.cell_height = info.height / rows;
 
-      // Reserve one row to prevent scrolling after sixel output
-      // This prevents the blank line issue in Windows Terminal and others
-      info.height = info.height - info.cell_height;
+      // Make the page a whole number of cells. Terminals report a pixel size
+      // that need not be a multiple of the cell size, and a frame with a
+      // fractional last cell gets stretched to fill it, while partial updates
+      // are drawn unscaled on the cell grid and so land slightly off.
+      // Leave out one row to prevent scrolling after sixel output
+      // (the blank line issue in Windows Terminal and others)
+      if (info.cell_width > 0 && info.cell_height > 0) {
+        info.width = cols * info.cell_width;
+        info.height = (rows > 1 ? rows - 1 : rows) * info.cell_height;
+      }
     }
   }
 
@@ -152,6 +163,74 @@ std::string TerminalDetector::tmuxFormat(const char *format) {
     out.pop_back();
   }
   return out;
+}
+
+bool TerminalDetector::queryTmuxOuterCellSize(int &cell_width,
+                                              int &cell_height) {
+  // Asked once: later calls come from the resize handler, when the input
+  // thread owns stdin, and a font-size change is rare next to a resize
+  static bool asked = false;
+  static int cached_w = 0, cached_h = 0;
+  if (!asked) {
+    asked = true;
+    // The reply arrives as input to the client's active pane, so only ask
+    // when that pane is this one; otherwise it would be typed elsewhere
+    if (isatty(STDIN_FILENO) && isatty(STDOUT_FILENO) &&
+        tmuxFormat("#{pane_active}#{window_active}") == "11" &&
+        atoi(tmuxFormat("#{session_attached}").c_str()) > 0 &&
+        ensureTmuxPassthrough()) {
+      struct termios old_tio, new_tio;
+      if (tcgetattr(STDIN_FILENO, &old_tio) == 0) {
+        new_tio = old_tio;
+        new_tio.c_lflag &= ~(ICANON | ECHO);
+        tcsetattr(STDIN_FILENO, TCSANOW, &new_tio);
+        tcflush(STDIN_FILENO, TCIFLUSH);
+
+        // CSI 16 t (report cell size in pixels) inside a tmux passthrough.
+        // tmux doesn't recognise the reply, CSI 6 ; height ; width t, and
+        // hands it to the active pane as if it were typed.
+        printf("\033Ptmux;\033\033[16t\033\\");
+        fflush(stdout);
+
+        std::string response;
+        char buf[64];
+        for (int attempt = 0; attempt < 4; attempt++) {
+          fd_set fds;
+          FD_ZERO(&fds);
+          FD_SET(STDIN_FILENO, &fds);
+          struct timeval tv = {0, 150000};
+          if (select(STDIN_FILENO + 1, &fds, NULL, NULL, &tv) <= 0) {
+            break;
+          }
+          ssize_t n = read(STDIN_FILENO, buf, sizeof(buf));
+          if (n <= 0) {
+            break;
+          }
+          response.append(buf, n);
+          size_t start = response.find("\033[6;");
+          int h = 0, w = 0;
+          if (start != std::string::npos &&
+              response.find('t', start) != std::string::npos &&
+              sscanf(response.c_str() + start, "\033[6;%d;%dt", &h, &w) == 2) {
+            if (w > 0 && h > 0) {
+              cached_w = w;
+              cached_h = h;
+            }
+            break;
+          }
+        }
+
+        tcsetattr(STDIN_FILENO, TCSANOW, &old_tio);
+        tcflush(STDIN_FILENO, TCIFLUSH);
+      }
+    }
+  }
+  if (cached_w <= 0 || cached_h <= 0) {
+    return false;
+  }
+  cell_width = cached_w;
+  cell_height = cached_h;
+  return true;
 }
 
 bool TerminalDetector::ensureTmuxPassthrough() {
