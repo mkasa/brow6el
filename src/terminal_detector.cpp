@@ -13,6 +13,14 @@
 #include <termios.h>
 #include <unistd.h>
 
+// Remote tmux (see inRemoteTmux): -1 not probed yet
+static int g_remote_tmux = -1;
+// The terminal outside the remote tmux, as it answered XTVERSION, and its
+// cell size in pixels (0 if it didn't say)
+static std::string g_remote_outer_version;
+static int g_remote_cell_width = 0;
+static int g_remote_cell_height = 0;
+
 TerminalInfo TerminalDetector::detect() {
   TerminalInfo info = {0};
 
@@ -47,6 +55,12 @@ TerminalInfo TerminalDetector::detect() {
       } else {
         info.cell_size_known = false;
       }
+    } else if (inRemoteTmux() && g_remote_cell_width > 0 &&
+             g_remote_cell_height > 0) {
+      // Same problem, but tmux is out of reach; the terminal outside it
+      // told us its cell size through passthrough
+      info.width = cols * g_remote_cell_width;
+      info.height = rows * g_remote_cell_height;
     }
 
     if (cols > 0 && rows > 0 && info.width > 0 && info.height > 0) {
@@ -139,6 +153,110 @@ bool TerminalDetector::checkSixelSupport() {
 bool TerminalDetector::inTmux() {
   const char *tmux = getenv("TMUX");
   return tmux && *tmux;
+}
+
+// Send a query and collect the reply until done() is satisfied or the
+// terminal goes quiet for wait_usec
+static std::string queryTerminal(const char *query,
+                                 bool (*done)(const std::string &),
+                                 long wait_usec) {
+  struct termios old_tio, new_tio;
+  if (tcgetattr(STDIN_FILENO, &old_tio) != 0) {
+    return "";
+  }
+  new_tio = old_tio;
+  new_tio.c_lflag &= ~(ICANON | ECHO);
+  tcsetattr(STDIN_FILENO, TCSANOW, &new_tio);
+  tcflush(STDIN_FILENO, TCIFLUSH);
+
+  fputs(query, stdout);
+  fflush(stdout);
+
+  std::string response;
+  char buf[256];
+  for (int attempt = 0; attempt < 8 && !done(response); attempt++) {
+    fd_set fds;
+    FD_ZERO(&fds);
+    FD_SET(STDIN_FILENO, &fds);
+    struct timeval tv = {0, wait_usec};
+    if (select(STDIN_FILENO + 1, &fds, NULL, NULL, &tv) <= 0) {
+      break;
+    }
+    ssize_t n = read(STDIN_FILENO, buf, sizeof(buf));
+    if (n <= 0) {
+      break;
+    }
+    response.append(buf, n);
+  }
+
+  tcsetattr(STDIN_FILENO, TCSANOW, &old_tio);
+  tcflush(STDIN_FILENO, TCIFLUSH);
+  return response;
+}
+
+// XTVERSION reply: DCS > | text ST
+static std::string parseXtversion(const std::string &response) {
+  size_t start = response.find("\033P>|");
+  if (start == std::string::npos) {
+    return "";
+  }
+  start += 4;
+  size_t end = response.find("\033\\", start);
+  if (end == std::string::npos) {
+    return "";
+  }
+  return response.substr(start, end - start);
+}
+
+bool TerminalDetector::inRemoteTmux() {
+  if (g_remote_tmux >= 0) {
+    return g_remote_tmux == 1;
+  }
+  g_remote_tmux = 0;
+  if (inTmux() || !isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO)) {
+    return false;
+  }
+  // tmux sets TERM to screen* or tmux*, and ssh passes TERM on; don't
+  // bother other terminals with the query
+  const char *term = getenv("TERM");
+  if (!term || (strncmp(term, "screen", 6) != 0 && strncmp(term, "tmux", 4) != 0)) {
+    return false;
+  }
+
+  // XTVERSION, then DA1 as a sentinel every terminal answers
+  std::string own = parseXtversion(queryTerminal(
+      "\033[>0q\033[c",
+      [](const std::string &r) {
+        size_t da = r.find("\033[?");
+        return da != std::string::npos && r.find('c', da) != std::string::npos;
+      },
+      200000));
+  if (own.compare(0, 4, "tmux") != 0) {
+    return false;
+  }
+  g_remote_tmux = 1;
+
+  // Ask the terminal outside it through passthrough. tmux drops the replies
+  // to Kitty graphics and DA1 queries sent this way, but hands the replies
+  // to XTVERSION and CSI 16 t (cell size) to the pane. The terminal answers
+  // in order, so the cell-size reply also marks the end.
+  std::string response = queryTerminal(
+      "\033Ptmux;\033\033[>0q\033\033[16t\033\\",
+      [](const std::string &r) {
+        size_t start = r.find("\033[6;");
+        return start != std::string::npos && r.find('t', start) != std::string::npos;
+      },
+      300000);
+  g_remote_outer_version = parseXtversion(response);
+  size_t start = response.find("\033[6;");
+  int h = 0, w = 0;
+  if (start != std::string::npos &&
+      sscanf(response.c_str() + start, "\033[6;%d;%dt", &h, &w) == 2 &&
+      w > 0 && h > 0) {
+    g_remote_cell_width = w;
+    g_remote_cell_height = h;
+  }
+  return true;
 }
 
 std::string TerminalDetector::tmuxFormat(const char *format) {
@@ -252,6 +370,9 @@ std::string TerminalDetector::terminalVersion() {
   if (inTmux()) {
     return tmuxFormat("#{client_termtype}");
   }
+  if (inRemoteTmux()) {
+    return g_remote_outer_version;
+  }
   if (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO)) {
     return "";
   }
@@ -329,6 +450,16 @@ bool TerminalDetector::checkKittySupport() {
 
   if (inTmux()) {
     return checkKittySupportInTmux();
+  }
+
+  if (inRemoteTmux()) {
+    // A Kitty query would be swallowed by tmux either way, so go by the
+    // name of the terminal outside it
+    std::string outer = g_remote_outer_version;
+    for (char &c : outer) c = tolower((unsigned char)c);
+    return outer.find("wezterm") != std::string::npos ||
+           outer.find("kitty") != std::string::npos ||
+           outer.find("ghostty") != std::string::npos;
   }
 
   // Check TERM environment variable for known kitty-capable terminals
@@ -410,7 +541,7 @@ bool TerminalDetector::checkKittyShmSupport() {
 
   // Through tmux the probe's reply never comes back, and the outer terminal
   // may well be on another machine anyway
-  if (inTmux()) {
+  if (inTmux() || inRemoteTmux()) {
     return false;
   }
 

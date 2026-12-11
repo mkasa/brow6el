@@ -477,6 +477,12 @@ int main(int argc, char *argv[]) {
       KittyRenderer::setTmuxPassthrough(true);
       updateTmuxPaneOffset();
     }
+    // tmux on another machine: it still needs passthrough, which must be
+    // allowed there, but it can't be asked where this pane sits
+    bool remote_tmux = !tmux && TerminalDetector::inRemoteTmux();
+    if (remote_tmux) {
+      KittyRenderer::setTmuxPassthrough(true);
+    }
     // Escape hatch: BROW6EL_KITTY_ZLIB=0 sends base64 frames uncompressed
     const char *zlib_env = getenv("BROW6EL_KITTY_ZLIB");
     bool zlib = !(zlib_env && strcmp(zlib_env, "0") == 0);
@@ -484,7 +490,9 @@ int main(int argc, char *argv[]) {
     std::cout << "Kitty transmission: "
               << (shm ? "shared memory"
                       : (zlib ? "direct (base64, zlib)" : "direct (base64)"))
-              << (tmux ? " via tmux passthrough" : "") << std::endl;
+              << (tmux ? " via tmux passthrough" : "")
+              << (remote_tmux ? " via tmux passthrough (tmux on another host)" : "")
+              << std::endl;
 
     // Unicode placeholders: kitty and Ghostty implement them; WezTerm only
     // in the mkasa fork, whose version string says so. BROW6EL_KITTY_
@@ -502,6 +510,11 @@ int main(int argc, char *argv[]) {
       placeholders = strcmp(ph_env, "0") != 0;
     }
     KittyRenderer::setUnicodePlaceholders(placeholders);
+    if (remote_tmux && !placeholders) {
+      std::cout << "Warning: tmux runs on another host, so this pane's position "
+                   "is unknown; pages are drawn correctly only in a pane at the "
+                   "top left of the window" << std::endl;
+    }
     std::cout << "Kitty placement: "
               << (placeholders ? "Unicode placeholders" : "at cursor")
               << (version.empty() ? "" : " (" + version + ")") << std::endl;

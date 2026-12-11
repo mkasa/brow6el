@@ -24,6 +24,12 @@ public:
   // tmux support: graphics must go through DCS passthrough, and graphics
   // queries sent that way are never answered, so ask tmux itself instead.
   static bool inTmux();
+  // True when the terminal answers XTVERSION as tmux but $TMUX is unset:
+  // tmux runs on another machine (e.g. a gateway this shell was reached from
+  // by ssh or qlogin), so graphics still need its passthrough, but this
+  // process can't ask it anything with the tmux command. Probes once and
+  // caches; first call only before the input handler starts reading stdin.
+  static bool inRemoteTmux();
   // Expand a tmux format for this pane, e.g. "#{pane_top}"; "" on failure
   static std::string tmuxFormat(const char *format);
   // Make sure tmux forwards passthrough from this pane; false if it can't
