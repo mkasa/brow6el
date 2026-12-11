@@ -99,6 +99,25 @@ private:
                         int w, int h, int cols, int rows, uint32_t image_id,
                         int z_index);
   void reapSharedMemory(bool all);
+  // Point the cells at the frame and patches already uploaded (placeholders)
+  void rewritePlaceholders();
+
+  // Through tmux, collect the graphics commands written in between into
+  // as few passthroughs as possible (see writePassthrough)
+  static void beginPassthroughBatch();
+  static void endPassthroughBatch();
+
+  // Delete an image that is no longer shown. Through tmux the delete would
+  // reach the terminal at once, ahead of the placeholder text that tmux
+  // redraws later, and cells still pointing at the image would go blank for
+  // a moment; there it is deleted once it has been retired a while.
+  void retireImage(uint32_t image_id);
+  void reapRetiredImages(bool all);
+  struct RetiredImage {
+    uint32_t id;
+    std::chrono::steady_clock::time_point retired;
+  };
+  std::vector<RetiredImage> retired_images_;
 
   // Partial updates: small images stacked above the base frame, newest on top
   struct Patch {

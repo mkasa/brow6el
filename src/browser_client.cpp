@@ -195,7 +195,10 @@ void BrowserClient::Resize(int width, int height, int cell_width, int cell_heigh
     }
   }
 
-  // Recreate the renderer with new dimensions AND respect terminal support
+  // Recreate the renderer with new dimensions AND respect terminal support.
+  // Drop the old one first: its destructor shows the cursor and deletes the
+  // frames, which must not happen after the new one is set up.
+  renderer_.reset();
   std::string graphics_protocol = config.getGraphicsProtocol();
   
   if (graphics_protocol == "kitty" && supports_kitty_) {

@@ -121,8 +121,12 @@ static void appendUtf8(std::string &out, uint32_t cp) {
 // a later patch overwrites the cells in between. Columns past the diacritics
 // table have to inherit. IDs fit in 24 bits, so the colour alone identifies
 // the image.
+static void flushPassthrough();
+
 static void writePlaceholders(uint32_t image_id, int col0, int row0, int cols,
                               int rows) {
+  // The image has to reach the terminal before the cells that show it
+  flushPassthrough();
   std::string out;
   out.reserve((size_t)rows * (cols * 12 + 48));
   char sgr[64];
@@ -161,20 +165,70 @@ void KittyRenderer::setPaneOffset(int pane_top, int pane_left) {
                   std::to_string(pane_left + 1) + "H";
 }
 
-// tmux passthrough: "\033Ptmux;" + cursor position + payload, with every
-// ESC doubled, + "\033\\"
+// tmux passthrough: "\033Ptmux;" + payload with every ESC doubled + "\033\\".
+// Each payload command carries the cursor position it is placed at.
+//
+// After forwarding a passthrough tmux resets the outer terminal's modes
+// (tty_invalidate): mouse reporting goes off and the cursor is shown at the
+// top left until tmux next redraws the pane. A frame sent as hundreds of
+// separate passthroughs keeps flipping the mouse pointer's shape and flashes
+// the cursor, so a render batches its commands into as few as it can.
+static std::string g_passthrough_batch;
+static bool g_passthrough_batching = false;
+// tmux drops an escape sequence longer than input-buffer-size (1 MiB by
+// default); stay well below it
+static const size_t kMaxPassthrough = 512 * 1024;
+
+// A render that sends images through tmux holds the outer terminal's
+// screen still (synchronized output) from its first passthrough to the end,
+// so the mode resets after each passthrough are never drawn. The update is
+// ended by our own last, tiny passthrough rather than left to tmux; only the
+// reset after that one can still show.
+static bool g_outer_sync_open = false;
+
+static void flushPassthrough() {
+  if (g_passthrough_batch.empty()) {
+    return;
+  }
+  fputs("\033Ptmux;", stdout);
+  if (g_passthrough_batching && !g_outer_sync_open) {
+    fputs("\033\033[?2026h", stdout);
+    g_outer_sync_open = true;
+  }
+  fwrite(g_passthrough_batch.data(), 1, g_passthrough_batch.size(), stdout);
+  fputs("\033\\", stdout);
+  g_passthrough_batch.clear();
+}
+
 static void writePassthrough(const std::string &payload) {
-  std::string out;
-  out.reserve(payload.size() + 16);
-  out += "\033Ptmux;";
+  std::string escaped;
+  escaped.reserve(payload.size() + g_tmux_cursor.size() + 16);
   for (char c : g_tmux_cursor + payload) {
     if (c == '\033') {
-      out += '\033';
+      escaped += '\033';
     }
-    out += c;
+    escaped += c;
   }
-  out += "\033\\";
-  fwrite(out.data(), 1, out.size(), stdout);
+  if (g_passthrough_batch.size() + escaped.size() > kMaxPassthrough) {
+    flushPassthrough();
+  }
+  g_passthrough_batch += escaped;
+  if (!g_passthrough_batching) {
+    flushPassthrough();
+  }
+}
+
+void KittyRenderer::beginPassthroughBatch() {
+  g_passthrough_batching = g_tmux_passthrough;
+}
+
+void KittyRenderer::endPassthroughBatch() {
+  flushPassthrough();
+  if (g_outer_sync_open) {
+    fputs("\033Ptmux;\033\033[?2026l\033\\", stdout);
+    g_outer_sync_open = false;
+  }
+  g_passthrough_batching = false;
 }
 
 void KittyRenderer::writeCommand(const std::string &command) {
@@ -328,6 +382,7 @@ KittyRenderer::~KittyRenderer() {
   // Clean up - delete this process's images
   std::lock_guard<std::mutex> lock(g_terminal_mutex);
   deletePatches();
+  reapRetiredImages(true);
   deleteOwnImages();
   reapSharedMemory(true);
   
@@ -379,6 +434,41 @@ void KittyRenderer::render(const void *buffer, int width, int height,
     }
   }
   
+  beginPassthroughBatch();
+  reapRetiredImages(false);
+
+  // A forced render (the extra repaints after every page load, or a redraw
+  // after a dialog) needn't upload a whole frame: with placeholders,
+  // pointing the cells at the images already uploaded repaints whatever text
+  // covered them, and only the rows that changed since go up as a patch.
+  // Over SSH this saves megabytes per page load.
+  if (force_this_render && g_placeholders && main_image_id_ != 0 &&
+      height == last_rendered_height_ && prev_buffer_.size() == buffer_size) {
+    size_t row_bytes = (size_t)width * 4;
+    int first = -1, last = -1;
+    for (int row = 0; row < height; row++) {
+      if (memcmp(src_buffer + row * row_bytes, prev_buffer_.data() + row * row_bytes,
+                 row_bytes) != 0) {
+        if (first < 0) {
+          first = row;
+        }
+        last = row;
+      }
+    }
+    printf("\033[?2026h");
+    rewritePlaceholders();
+    if (first >= 0 &&
+        !renderPartial(src_buffer, width, height,
+                       {CefRect(0, first, width, last - first + 1)})) {
+      renderMonolithic(src_buffer, width, height);
+    }
+    endPassthroughBatch();
+    printf("\033[?25l\033[?2026l");
+    fflush(stdout);
+    memcpy(prev_buffer_.data(), src_buffer, buffer_size);
+    return;
+  }
+
   if (should_render) {
     // Synchronized update: the terminal shows the frame's images all at once
     printf("\033[?2026h");
@@ -386,7 +476,10 @@ void KittyRenderer::render(const void *buffer, int width, int height,
         !renderPartial(src_buffer, width, height, dirtyRects)) {
       renderMonolithic(src_buffer, width, height);
     }
-    printf("\033[?2026l");
+    // Keep the text cursor hidden: anything that showed it again would leave
+    // it blinking at the top left, where every frame ends
+    endPassthroughBatch();
+    printf("\033[?25l\033[?2026l");
     fflush(stdout);
     
     // Store buffer ONLY when we actually rendered
@@ -442,6 +535,7 @@ void KittyRenderer::clear() {
   std::lock_guard<std::mutex> lock(g_terminal_mutex);
   printf("\033[2J\033[H");
   deletePatches();
+  reapRetiredImages(true);
   deleteOwnImages();
   fflush(stdout);
 }
@@ -470,6 +564,19 @@ void KittyRenderer::renderMonolithic(const unsigned char *buffer, int width,
     last_rendered_height_ = height;
   }
   
+  // With placeholders the new frame's placeholder grid overwrites every cell
+  // it covers, so leftover text goes without clearing first; clearing would
+  // blank the screen (and drop the old frame) until the new frame arrived,
+  // which over SSH is long enough to see on every page load. Erase only what
+  // lies below the grid, once it is drawn.
+  bool erase_below = false;
+  if (g_placeholders &&
+      (force_clear_on_next_render_ || height != last_rendered_height_)) {
+    force_clear_on_next_render_ = false;
+    last_rendered_height_ = height;
+    erase_below = true;
+  }
+
   // Clear screen if forced (e.g., page navigation) or height changed
   if (force_clear_on_next_render_ || height != last_rendered_height_) {
     FILE* log = fopen("/tmp/kitty_render.log", "a");
@@ -500,12 +607,16 @@ void KittyRenderer::renderMonolithic(const unsigned char *buffer, int width,
   if (g_placeholders) {
     // Point every cell at the new frame; inside the synchronized update this
     // swaps frames at once, and also repaints cells that text overwrote
+    int rows = (height + cell_height_ - 1) / cell_height_;
     writePlaceholders(current_id, 0, 0, (width + cell_width_ - 1) / cell_width_,
-                      (height + cell_height_ - 1) / cell_height_);
+                      rows);
+    if (erase_below) {
+      printf("\033[%d;1H\033[J", rows + 1);
+    }
   }
 
   // The new frame covers everything: drop the previous frame and all patches
-  writeCommandf("\033_Ga=d,d=I,i=%u,q=2;\033\\", previous_id);
+  retireImage(previous_id);
   deletePatches();
 
   // Move cursor to top-left
@@ -550,12 +661,16 @@ bool KittyRenderer::renderPartial(const unsigned char *buffer, int width,
     return false;
   }
 
+  // Send every patch before any placeholder text, so that through tmux they
+  // all go in one passthrough
   for (Patch &p : rects) {
     p.id = next_patch_id_;
     next_patch_id_ = nextPatchId(next_patch_id_);
     moveCursor(p.y / cell_height_ + 1, p.x / cell_width_ + 1);
     transmitImage(buffer, width, p.x, p.y, p.w, p.h, p.id,
                   kBaseZ + ++next_patch_z_);
+  }
+  for (const Patch &p : rects) {
     if (g_placeholders) {
       writePlaceholders(p.id, p.x / cell_width_, p.y / cell_height_,
                         (p.w + cell_width_ - 1) / cell_width_,
@@ -569,7 +684,7 @@ bool KittyRenderer::renderPartial(const unsigned char *buffer, int width,
     };
     for (const Patch &old : patches_) {
       if (covered(old)) {
-        writeCommandf("\033_Ga=d,d=I,i=%u,q=2;\033\\", old.id);
+        retireImage(old.id);
       }
     }
     patches_.erase(std::remove_if(patches_.begin(), patches_.end(), covered),
@@ -581,12 +696,54 @@ bool KittyRenderer::renderPartial(const unsigned char *buffer, int width,
   return true;
 }
 
+void KittyRenderer::rewritePlaceholders() {
+  int cols = (width_ + cell_width_ - 1) / cell_width_;
+  int rows = (height_ + cell_height_ - 1) / cell_height_;
+  writePlaceholders(use_alt_buffer_ ? alt_image_id_ : main_image_id_, 0, 0,
+                    cols, rows);
+  // Oldest first, so newer patches end up on top as before
+  for (const Patch &p : patches_) {
+    writePlaceholders(p.id, p.x / cell_width_, p.y / cell_height_,
+                      (p.w + cell_width_ - 1) / cell_width_,
+                      (p.h + cell_height_ - 1) / cell_height_);
+  }
+  if (force_clear_on_next_render_) {
+    force_clear_on_next_render_ = false;
+    printf("\033[%d;1H\033[J", rows + 1);
+  }
+  printf("\033[H");
+}
+
 void KittyRenderer::deletePatches() {
   for (const Patch &p : patches_) {
-    writeCommandf("\033_Ga=d,d=I,i=%u,q=2;\033\\", p.id);
+    retireImage(p.id);
   }
   patches_.clear();
   next_patch_z_ = 0;
+}
+
+void KittyRenderer::retireImage(uint32_t image_id) {
+  if (g_tmux_passthrough && g_placeholders) {
+    retired_images_.push_back({image_id, std::chrono::steady_clock::now()});
+  } else {
+    writeCommandf("\033_Ga=d,d=I,i=%u,q=2;\033\\", image_id);
+  }
+}
+
+void KittyRenderer::reapRetiredImages(bool all) {
+  // Long enough for tmux to have redrawn the cells that pointed at them
+  const auto min_age = std::chrono::milliseconds(150);
+  auto now = std::chrono::steady_clock::now();
+  auto keep = std::remove_if(
+      retired_images_.begin(), retired_images_.end(),
+      [&](const RetiredImage &r) {
+        if (!all && now - r.retired < min_age) {
+          return false;
+        }
+        writeCommandf("\033_Ga=d,d=I,i=%u,q=2;\033\\", r.id);
+        return true;
+      });
+  retired_images_.erase(keep, retired_images_.end());
 }
 
 void KittyRenderer::transmitImage(const unsigned char *buffer, int stride,
@@ -594,6 +751,13 @@ void KittyRenderer::transmitImage(const unsigned char *buffer, int stride,
                                   uint32_t image_id, int z_index) {
   if (width <= 0 || height <= 0)
     return;
+
+  // The ID is in use again (double buffering alternates two IDs), so a
+  // pending delete of its old picture would now delete this one
+  retired_images_.erase(
+      std::remove_if(retired_images_.begin(), retired_images_.end(),
+                     [image_id](const RetiredImage &r) { return r.id == image_id; }),
+      retired_images_.end());
 
   // Calculate number of columns and rows
   int cols = (width + cell_width_ - 1) / cell_width_;
