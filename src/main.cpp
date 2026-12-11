@@ -477,8 +477,13 @@ int main(int argc, char *argv[]) {
       KittyRenderer::setTmuxPassthrough(true);
       updateTmuxPaneOffset();
     }
+    // Escape hatch: BROW6EL_KITTY_ZLIB=0 sends base64 frames uncompressed
+    const char *zlib_env = getenv("BROW6EL_KITTY_ZLIB");
+    bool zlib = !(zlib_env && strcmp(zlib_env, "0") == 0);
+    KittyRenderer::setZlibEnabled(zlib);
     std::cout << "Kitty transmission: "
-              << (shm ? "shared memory" : "direct (base64)")
+              << (shm ? "shared memory"
+                      : (zlib ? "direct (base64, zlib)" : "direct (base64)"))
               << (tmux ? " via tmux passthrough" : "") << std::endl;
 
     // Unicode placeholders: kitty and Ghostty implement them; WezTerm only

@@ -59,6 +59,8 @@ public:
   // Send only the regions CEF reports as dirty, as small patches stacked on
   // the last full frame. On by default; BROW6EL_KITTY_PARTIAL=0 disables it.
   static void setPartialUpdatesEnabled(bool enabled);
+  // zlib-compress frames sent as base64 (o=z); on by default
+  static void setZlibEnabled(bool enabled);
 
   // Inside tmux, wrap every graphics command in tmux's DCS passthrough so it
   // reaches the outer terminal. pane_top/pane_left (0-based) locate this pane

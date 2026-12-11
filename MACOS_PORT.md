@@ -173,6 +173,10 @@ UI thread. Changes so far:
   ~23 MB of base64 per Retina frame. If the probe fails, frames go out as base64
   as before. `BROW6EL_KITTY_SHM=0` forces base64. Leftover shm objects are
   unlinked after 2 s. Startup prints `Kitty transmission: ...`.
+- **zlib for base64 frames**. When frames go out as base64 (no shared memory,
+  e.g. over SSH), they are zlib-compressed at `Z_BEST_SPEED` and sent with
+  `o=z`; a frame that doesn't shrink goes out raw. `BROW6EL_KITTY_ZLIB=0`
+  turns compression off.
 - Removed the per-frame `/tmp/kitty_render.log` fopen from the Kitty hot path.
 - Linux: link `rt` for `shm_open` on older glibc.
 - **Partial updates (dirty regions)**. A full frame is the base image

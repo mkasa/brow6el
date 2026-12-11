@@ -26,6 +26,14 @@ void KittyRenderer::setSharedMemoryEnabled(bool enabled) {
   g_kitty_shm_enabled = enabled;
 }
 
+// zlib-compress base64 frames (o=z). Pays off wherever the bytes travel over
+// a link, such as SSH; shared-memory frames are never compressed
+static bool g_kitty_zlib_enabled = true;
+
+void KittyRenderer::setZlibEnabled(bool enabled) {
+  g_kitty_zlib_enabled = enabled;
+}
+
 static bool g_kitty_partial_enabled = true;
 
 void KittyRenderer::setPartialUpdatesEnabled(bool enabled) {
@@ -621,9 +629,23 @@ void KittyRenderer::transmitImage(const unsigned char *buffer, int stride,
     }
   }
 
-  // Skip compression - send uncompressed for better performance during typing
-  // Base64 encode the raw RGB data
-  std::string encoded = base64_encode(rgb_buffer.data(), rgb_size);
+  // Compress at the fastest zlib level: pages are mostly flat colour, so
+  // this shrinks a frame several times over for a few ms of CPU. Send raw
+  // RGB if compression fails or doesn't help.
+  std::string encoded;
+  const char *compression = "";
+  if (g_kitty_zlib_enabled) {
+    size_t compressed_len = 0;
+    std::vector<unsigned char> compressed =
+        compress_zlib(rgb_buffer.data(), rgb_size, compressed_len);
+    if (compressed_len > 0 && compressed_len < rgb_size) {
+      encoded = base64_encode(compressed.data(), compressed_len);
+      compression = "o=z,";
+    }
+  }
+  if (encoded.empty()) {
+    encoded = base64_encode(rgb_buffer.data(), rgb_size);
+  }
 
   // Transmit in larger chunks for better performance (reduce protocol overhead)
   const size_t chunk_size = 16384;  // 16KB chunks instead of 4KB
@@ -637,9 +659,10 @@ void KittyRenderer::transmitImage(const unsigned char *buffer, int stride,
     bool last_chunk = (offset >= encoded.length());
 
     if (first_chunk) {
-      // First chunk - NO compression for speed
+      // First chunk carries the metadata
       // a=T: transmit and display (replaces existing image with same ID)
       // f=24: RGB format (no alpha channel = 25% less bandwidth)
+      // o=z: payload is zlib-compressed (omitted when sent raw)
       // s=width, v=height: image dimensions
       // c=cols, r=rows: display size in cells
       // i=image_id: image identifier (reused to replace atomically)
@@ -649,13 +672,13 @@ void KittyRenderer::transmitImage(const unsigned char *buffer, int stride,
       // q=2: quiet mode (no responses)
       // U=1: virtual placement, shown only where placeholders are printed
       if (g_placeholders) {
-        writeCommandf("\033_Ga=T,U=1,f=24,s=%d,v=%d,c=%d,r=%d,i=%u,m=%d,q=2;%s\033\\",
-                      width, height, cols, rows, image_id, last_chunk ? 0 : 1,
-                      chunk.c_str());
-      } else {
-        writeCommandf("\033_Ga=T,f=24,s=%d,v=%d,c=%d,r=%d,i=%u,z=%d,C=1,m=%d,q=2;%s\033\\",
-                      width, height, cols, rows, image_id, z_index,
+        writeCommandf("\033_Ga=T,U=1,f=24,%ss=%d,v=%d,c=%d,r=%d,i=%u,m=%d,q=2;%s\033\\",
+                      compression, width, height, cols, rows, image_id,
                       last_chunk ? 0 : 1, chunk.c_str());
+      } else {
+        writeCommandf("\033_Ga=T,f=24,%ss=%d,v=%d,c=%d,r=%d,i=%u,z=%d,C=1,m=%d,q=2;%s\033\\",
+                      compression, width, height, cols, rows, image_id,
+                      z_index, last_chunk ? 0 : 1, chunk.c_str());
       }
       first_chunk = false;
     } else {
