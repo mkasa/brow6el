@@ -37,6 +37,12 @@ endif()
 # Clean up version string (remove 'v' prefix if present)
 string(REGEX REPLACE "^v" "" BROW6EL_VERSION "${GIT_VERSION}")
 
+# This is a fork: mark its builds so they never share a version with
+# upstream's, even at an upstream tag. "+" makes it semver build metadata,
+# which doesn't change how versions order. -DBROW6EL_VERSION_SUFFIX= drops it.
+set(BROW6EL_VERSION_SUFFIX "+mkasa" CACHE STRING "Appended to the version")
+set(BROW6EL_VERSION "${BROW6EL_VERSION}${BROW6EL_VERSION_SUFFIX}")
+
 # Extract Chromium version from CEF directory name
 file(GLOB CEF_DIRS "${CMAKE_SOURCE_DIR}/cef_binary*chromium*")
 if(CEF_DIRS)
