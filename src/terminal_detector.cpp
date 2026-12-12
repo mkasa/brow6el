@@ -178,7 +178,7 @@ static std::string queryTerminal(const char *query,
     fd_set fds;
     FD_ZERO(&fds);
     FD_SET(STDIN_FILENO, &fds);
-    struct timeval tv = {0, wait_usec};
+    struct timeval tv = {0, static_cast<suseconds_t>(wait_usec)};
     if (select(STDIN_FILENO + 1, &fds, NULL, NULL, &tv) <= 0) {
       break;
     }
