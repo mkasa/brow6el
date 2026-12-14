@@ -88,7 +88,7 @@ if [ "$OS" = darwin ]; then
 
     # Homebrew rewrites the install IDs of the libraries in a keg to its opt
     # path unless they start with @rpath (under preserve_rpath). Some dylibs in
-    # the CEF framework have relative IDs ("./libEGL.dylib"), and the new path
+    # the CEF framework have relative IDs ("./libvulkan.dylib"), and the new path
     # does not fit in their Mach-O headers. The framework and its dylibs are all
     # loaded by explicit path, so give them @rpath IDs and Homebrew leaves them
     # alone. Changing the ID breaks the signature: re-sign ad hoc. Work on the
@@ -117,14 +117,15 @@ if [ "$OS" = darwin ]; then
 else
     dest="$STAGE/libexec/brow6el"
     mkdir -p "$dest"
-    # CEF's files (chrome-sandbox is left out: brow6el runs CEF without the
-    # sandbox), then brow6el's own.
-    for f in libcef.so libEGL.so libGLESv2.so libvk_swiftshader.so libvulkan.so.1 \
-             v8_context_snapshot.bin vk_swiftshader_icd.json \
-             chrome_100_percent.pak chrome_200_percent.pak resources.pak icudtl.dat; do
-        cp "$BUILD/$f" "$dest/"
+    # All of CEF's run-time files, which change between CEF versions
+    # (chrome-sandbox is left out: brow6el runs CEF without the sandbox), then
+    # brow6el's own.
+    for f in "$CEF_ROOT/Release/"* "$CEF_ROOT/Resources/"*; do
+        case "$(basename "$f")" in
+            chrome-sandbox) ;;
+            *) cp -R "$f" "$dest/" ;;
+        esac
     done
-    cp -R "$BUILD/locales" "$dest/"
     cp "$BUILD/brow6el" "$BUILD"/*.js "$BUILD"/*.html "$dest/"
     cp -R "$BUILD/scripts" "$dest/"
     strip --strip-debug "$dest/libcef.so"
