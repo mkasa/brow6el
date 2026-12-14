@@ -421,17 +421,12 @@ void KittyRenderer::render(const void *buffer, int width, int height,
   if (force_this_render || prev_buffer_.empty()) {
     // Always render on force or first frame
     should_render = true;
-  } else if (!dirtyRects.empty()) {
-    // CEF provided specific dirty rects - trust them
-    should_render = true;
   } else {
-    // CEF provided no dirty rects - do our own dirty detection
-    // Compare entire buffer to detect actual changes
-    // Note: In practice CEF always provides dirtyRects, but keep as defensive fallback
-    bool buffer_changed = memcmp(src_buffer, prev_buffer_.data(), buffer_size) != 0;
-    if (buffer_changed) {
-      should_render = true;
-    }
+    // CEF keeps repainting (with dirty rects) while nothing changes, and
+    // every frame sent here is the whole page, so only send frames that
+    // differ from the one already on screen
+    should_render = prev_buffer_.size() != buffer_size ||
+                    memcmp(src_buffer, prev_buffer_.data(), buffer_size) != 0;
   }
   
   beginPassthroughBatch();
@@ -488,6 +483,11 @@ void KittyRenderer::render(const void *buffer, int width, int height,
       prev_buffer_.resize(buffer_size);
     }
     memcpy(prev_buffer_.data(), src_buffer, buffer_size);
+  } else {
+    // Nothing to draw, but send the deletes of retired images, and stop
+    // batching so that commands from elsewhere (dialogs) go out at once
+    endPassthroughBatch();
+    fflush(stdout);
   }
 }
 
@@ -540,6 +540,11 @@ void KittyRenderer::clear() {
   fflush(stdout);
 }
 
+void KittyRenderer::deleteDialogOverlay() {
+  writeCommandf("\033_Ga=d,d=I,i=%u,q=2;\033\\",
+                imageIdBase() + kIdOverlayOffset);
+}
+
 void KittyRenderer::deleteOwnImages() {
   // The frames and the overlay have fixed IDs. Patches belong to the live
   // renderer, which drops them under the terminal lock with its next full
@@ -564,38 +569,18 @@ void KittyRenderer::renderMonolithic(const unsigned char *buffer, int width,
     last_rendered_height_ = height;
   }
   
-  // With placeholders the new frame's placeholder grid overwrites every cell
-  // it covers, so leftover text goes without clearing first; clearing would
-  // blank the screen (and drop the old frame) until the new frame arrived,
-  // which over SSH is long enough to see on every page load. Erase only what
-  // lies below the grid, once it is drawn.
-  bool erase_below = false;
-  if (g_placeholders &&
-      (force_clear_on_next_render_ || height != last_rendered_height_)) {
-    force_clear_on_next_render_ = false;
-    last_rendered_height_ = height;
-    erase_below = true;
-  }
+  // Leftover text has to go on page loads and when the height changed, but
+  // clearing the screen first would blank it, and drop the old frame, until
+  // the new frame arrived, which over SSH is long enough to see on every page
+  // load. So erase text only once the new frame is on screen. With
+  // placeholders the new frame's placeholder grid overwrites every cell it
+  // covers, so only what lies below the grid needs erasing; without them,
+  // erase line by line, which leaves images alone (ED 2 deletes them in kitty).
+  bool clear_text =
+      force_clear_on_next_render_ || height != last_rendered_height_;
+  force_clear_on_next_render_ = false;
+  last_rendered_height_ = height;
 
-  // Clear screen if forced (e.g., page navigation) or height changed
-  if (force_clear_on_next_render_ || height != last_rendered_height_) {
-    FILE* log = fopen("/tmp/kitty_render.log", "a");
-    if (log) {
-      fprintf(log, "[KITTY] FORCE CLEAR - force_flag=%d, height=%d, last_height=%d\n", 
-              force_clear_on_next_render_, height, last_rendered_height_);
-      fclose(log);
-    }
-    printf("\033[2J\033[H"); // Clear screen to remove old text/status bar
-    // Screen clear also removes images, so delete image IDs to force recreation
-    writeCommandf("\033_Ga=d,d=I,i=%u;\033\\", main_image_id_);
-    writeCommandf("\033_Ga=d,d=I,i=%u;\033\\", alt_image_id_);
-    fflush(stdout);
-    deletePatches();
-    force_clear_on_next_render_ = false;
-    last_rendered_height_ = height;
-    use_alt_buffer_ = false; // Reset to main buffer
-  }
-  
   // Toggle between buffers
   use_alt_buffer_ = !use_alt_buffer_;
   uint32_t current_id = use_alt_buffer_ ? alt_image_id_ : main_image_id_;
@@ -610,7 +595,7 @@ void KittyRenderer::renderMonolithic(const unsigned char *buffer, int width,
     int rows = (height + cell_height_ - 1) / cell_height_;
     writePlaceholders(current_id, 0, 0, (width + cell_width_ - 1) / cell_width_,
                       rows);
-    if (erase_below) {
+    if (clear_text) {
       printf("\033[%d;1H\033[J", rows + 1);
     }
   }
@@ -618,6 +603,15 @@ void KittyRenderer::renderMonolithic(const unsigned char *buffer, int width,
   // The new frame covers everything: drop the previous frame and all patches
   retireImage(previous_id);
   deletePatches();
+
+  if (clear_text && !g_placeholders) {
+    struct winsize w;
+    if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &w) == 0) {
+      for (int row = 1; row <= w.ws_row; row++) {
+        printf("\033[%d;1H\033[2K", row); // Erase the line, keep images
+      }
+    }
+  }
 
   // Move cursor to top-left
   printf("\033[H");

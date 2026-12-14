@@ -24,6 +24,8 @@ public:
   void start();
   void stop();
   void setBrowserClient(BrowserClient *client) { browser_client_ = client; }
+  // Ask the terminal for mouse positions in pixels (call before start())
+  void setPixelMouse(bool enabled) { pixel_mouse_ = enabled; }
   void setTiledRenderingEnabled(bool enabled) {
     tiled_rendering_enabled_ = enabled;
   }
@@ -55,6 +57,7 @@ private:
   int cell_height_;
   int pixel_width_;
   int pixel_height_;
+  bool pixel_mouse_ = false;
 
   std::thread reader_thread_;
   std::atomic<bool> running_;

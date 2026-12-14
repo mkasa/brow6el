@@ -85,6 +85,8 @@ public:
   // instances (e.g. in other tmux panes) share the terminal, and a=d,d=a
   // would wipe their pages too. Patches are left to the renderer.
   static void deleteOwnImages();
+  // Delete this process's dialog backdrop (see drawDialogOverlay)
+  static void deleteDialogOverlay();
 
 private:
   void renderMonolithic(const unsigned char *buffer, int width, int height);

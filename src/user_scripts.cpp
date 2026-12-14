@@ -1,5 +1,5 @@
 #include "user_scripts.h"
-#include "platform_paths.h"
+#include "paths.h"
 #include <algorithm>
 #include <cstdlib>
 #include <dirent.h>
@@ -46,12 +46,8 @@ void UserScriptsManager::scanScriptsDirectory() {
   mkdir(user_scripts_dir.c_str(), 0755);
   dirs_to_scan.push_back(user_scripts_dir);
 
-  // Bundled scripts directory (relative to the bundled resources)
-  std::string exe_dir = platform::resourceDir();
-  if (!exe_dir.empty()) {
-    std::string bundled_scripts_dir = exe_dir + "/scripts";
-    dirs_to_scan.push_back(bundled_scripts_dir);
-  }
+  // Bundled scripts directory (relative to executable)
+  dirs_to_scan.push_back(GetDataPath("scripts"));
 
   // Scan all directories
   for (const auto &scripts_dir : dirs_to_scan) {

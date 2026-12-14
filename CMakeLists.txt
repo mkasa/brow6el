@@ -139,6 +139,7 @@ set(HEADERS
     src/profile_config.h
     src/clipboard.h
     src/platform_paths.h
+    src/paths.h
 )
 
 # Bundled application resources (injected JS + tutorial page). Shared list used

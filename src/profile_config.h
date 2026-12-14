@@ -26,6 +26,7 @@ public:
   bool shouldClearCookiesOnExit() const { return clear_cookies_on_exit_; }
   size_t getCacheSizeMB() const { return cache_size_mb_; }
   std::string getDefaultUrl() const { return default_url_; }
+  std::string getDownloadDirectory() const { return download_directory_; }
   std::string getGridKeys() const { return grid_keys_; }
   bool isDohEnabled() const { return doh_enabled_; }
   std::string getDohServer() const { return doh_server_; }
@@ -69,6 +70,7 @@ private:
   bool clear_cookies_on_exit_ = false;
   size_t cache_size_mb_ = 500;
   std::string default_url_ = "https://example.com";
+  std::string download_directory_ = std::string(getenv("HOME") ? getenv("HOME") : "/tmp") +"/Downloads/";
   std::string grid_keys_ = "qweasdzxc";
   bool doh_enabled_ = false;
   std::string doh_server_ = "https://cloudflare-dns.com/dns-query";

@@ -2,10 +2,10 @@
 
 set -e
 
-# CEF beta channel. The build hash embedded in CEF_VERSION differs per platform,
-# but every platform below targets the SAME Chromium version (148.0.7778.96) so
-# the rest of the build (CMakeLists, sources) stays consistent across OSes.
-CEF_CHANNEL="_beta"
+# CEF stable channel. Every platform below uses the same CEF and Chromium
+# version (154.0.8037.94), so the rest of the build (CMakeLists, sources) stays
+# consistent across OSes.
+CEF_CHANNEL=""
 
 OS="$(uname -s)"
 ARCH="$(uname -m)"
@@ -20,12 +20,12 @@ case "$OS" in
         case "$ARCH" in
             aarch64|arm64)
                 PLATFORM="linuxarm64"
-                CEF_VERSION="148.0.7+g5b12d32+chromium-148.0.7778.96"
+                CEF_VERSION="154.0.33+ga03e714+chromium-154.0.8037.94"
                 CMAKE_ARCH_FLAG="-DPROJECT_ARCH=arm64"
                 ;;
             x86_64)
                 PLATFORM="linux64"
-                CEF_VERSION="148.0.7+g5b12d32+chromium-148.0.7778.96"
+                CEF_VERSION="154.0.33+ga03e714+chromium-154.0.8037.94"
                 CMAKE_ARCH_FLAG=""
                 ;;
             *)
@@ -41,12 +41,12 @@ case "$OS" in
         case "$ARCH" in
             arm64)
                 PLATFORM="macosarm64"
-                CEF_VERSION="148.0.8+g18e00ea+chromium-148.0.7778.96"
+                CEF_VERSION="154.0.33+ga03e714+chromium-154.0.8037.94"
                 CMAKE_ARCH_FLAG="-DPROJECT_ARCH=arm64"
                 ;;
             x86_64)
                 PLATFORM="macosx64"
-                CEF_VERSION="148.0.8+g18e00ea+chromium-148.0.7778.96"
+                CEF_VERSION="154.0.33+ga03e714+chromium-154.0.8037.94"
                 CMAKE_ARCH_FLAG="-DPROJECT_ARCH=x86_64"
                 ;;
             *)

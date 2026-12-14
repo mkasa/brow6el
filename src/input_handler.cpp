@@ -1,7 +1,7 @@
 #include "input_handler.h"
 #include "browser_client.h"
 #include "include/internal/cef_types.h"
-#include "platform_paths.h"
+#include "paths.h"
 #include "profile_config.h"
 #include "status_bar.h"
 #include <cstring>
@@ -166,11 +166,17 @@ void InputHandler::enableMouseTracking() {
   // Enable SGR mouse tracking
   printf("\033[?1003h"); // Enable mouse motion tracking
   printf("\033[?1006h"); // Enable SGR extended mouse mode
+  if (pixel_mouse_) {
+    printf("\033[?1016h"); // Report positions in pixels (SGR-Pixels)
+  }
   fflush(stdout);
 }
 
 void InputHandler::disableMouseTracking() {
   // Disable mouse tracking
+  if (pixel_mouse_) {
+    printf("\033[?1016l");
+  }
   printf("\033[?1003l");
   printf("\033[?1006l");
   fflush(stdout);
@@ -1553,13 +1559,8 @@ void InputHandler::readLoop() {
               } else if (c == '?') {
                 // Show tutorial help
                 if (browser_) {
-                  // Locate tutorial.html in the bundled resources directory
-                  std::string exe_dir = platform::resourceDir();
-                  if (!exe_dir.empty()) {
-                    std::string tutorial_path = exe_dir + "/tutorial.html";
-                    std::string url = "file://" + tutorial_path;
-                    browser_->GetMainFrame()->LoadURL(url);
-                  }
+                  std::string url = "file://" + GetDataPath("tutorial.html");
+                  browser_->GetMainFrame()->LoadURL(url);
                 }
               } else if (c == 'v' || c == 'V') {
                 // Enter visual mode (text selection)
@@ -1703,9 +1704,17 @@ void InputHandler::parseMouseEvent(const char *seq, int len) {
 
   bool pressed = (seq[len - 1] == 'M');
 
-  // Convert terminal coordinates to pixels
-  int pixel_x = (x - 1) * cell_width_ + cell_width_ / 2;
-  int pixel_y = (y - 1) * cell_height_ + cell_height_ / 2;
+  // Convert terminal coordinates to pixels. In SGR-Pixels mode the terminal
+  // already reports the pixel; otherwise only the cell is known, so use its
+  // centre (a click near the edge of a small button can then miss it).
+  int pixel_x, pixel_y;
+  if (pixel_mouse_) {
+    pixel_x = x - 1;
+    pixel_y = y - 1;
+  } else {
+    pixel_x = (x - 1) * cell_width_ + cell_width_ / 2;
+    pixel_y = (y - 1) * cell_height_ + cell_height_ / 2;
+  }
 
   if (pixel_x < 0)
     pixel_x = 0;
@@ -1757,6 +1766,13 @@ void InputHandler::parseMouseEvent(const char *seq, int len) {
     cef_button = MBT_RIGHT;
     break;
   default:
+    // Some terminals report a release without saying which button (code 3,
+    // as Konsole does in SGR-Pixels mode). Treat it as the release of the
+    // button that is down, or CEF never sees the click complete.
+    if (!pressed && mouse_button_down_ && !(button & 32)) {
+      cef_button = mouse_button_type_;
+      break;
+    }
     return;
   }
 

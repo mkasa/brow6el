@@ -4,7 +4,8 @@ Status and design notes for porting **brow6el** (a Linux terminal browser built 
 CEF offscreen rendering) to macOS. This is a living document — update it as the port
 progresses so future sessions can pick up where we left off.
 
-Upstream (`codeberg.org/janantos/brow6el`) targets Linux only (Ubuntu/Debian/Arch).
+Upstream (`tangled.org/janantos.tngl.sh/brow6el`, formerly `codeberg.org/janantos/brow6el`)
+targets Linux only (Ubuntu/Debian/Arch).
 This work happens on the private fork `github.com/mkasa/brow6el`, branch **`macos-port`**.
 
 ## TL;DR — current state
@@ -43,16 +44,15 @@ Good news from the source recon: the app logic is largely portable already —
 
 ## CEF versions (per platform, same Chromium)
 
-The build hash in the CEF version string differs per platform, but all target the **same
-Chromium `148.0.7778.96`**, so `CMakeLists.txt` / sources stay consistent.
+All platforms use the **same CEF and Chromium (`154.0.8037.94`)**, so `CMakeLists.txt` /
+sources stay consistent. (Beta builds used to differ in their build hash per platform.)
 
 | Platform slug | CEF version |
 |---------------|-------------|
-| `linux64` / `linuxarm64` | `148.0.7+g5b12d32+chromium-148.0.7778.96` |
-| `macosarm64` | `148.0.8+g18e00ea+chromium-148.0.7778.96` |
-| `macosx64` | `148.0.8+g18e00ea+chromium-148.0.7778.96` |
+| `linux64` / `linuxarm64` | `154.0.33+ga03e714+chromium-154.0.8037.94` |
+| `macosarm64` / `macosx64` | `154.0.33+ga03e714+chromium-154.0.8037.94` |
 
-Builds come from `https://cef-builds.spotifycdn.com/` (beta channel, `_minimal`). To find
+Builds come from `https://cef-builds.spotifycdn.com/` (stable channel, `_minimal`). To find
 the matching mac build for a new Chromium version, query
 `https://cef-builds.spotifycdn.com/index.json` (keys: `macosarm64`, `macosx64`).
 
@@ -151,8 +151,9 @@ brew install mkasa/brow6el/brow6el
     `cef_binary*chromium*` glob reports the right Chromium version (else the UA
     falls back to `143`).
   - `-DBROW6EL_VERSION_OVERRIDE=#{version}` (source tarballs have no `.git`).
-  - `preserve_rpath` + re-signing CEF's bundled dylibs (`libEGL`/`libGLESv2`/
-    `libcef_sandbox`): their install IDs are relative (`./libEGL.dylib`) and
+  - `preserve_rpath` + re-signing CEF's bundled dylibs (`libcef_sandbox`,
+    `libvulkan`; `libEGL`/`libGLESv2` up to CEF 148): their install IDs are
+    relative (`./libvulkan.dylib`) and
     Homebrew's linkage fixer can't rewrite them to the too-long opt path. We set
     their IDs to `@rpath/...`, re-sign ad-hoc, and `preserve_rpath` tells Homebrew
     to leave `@rpath` IDs alone.
@@ -212,7 +213,10 @@ The port and its distribution are complete. Optional polish only:
 ## Keeping in sync with upstream
 
 ```bash
-git fetch upstream               # codeberg original
+git fetch upstream               # tangled original
 git merge upstream/main          # or rebase
 ```
-Remotes: `origin` = GitHub fork (push here), `upstream` = Codeberg original.
+Remotes: `origin` = GitHub fork (push here), `upstream` = Tangled original
+(`https://tangled.org/janantos.tngl.sh/brow6el`; Codeberg is archived). The
+`upstream` remote fetches no tags (`remote.upstream.tagOpt --no-tags`): its
+`v*` tags must not be pushed here, where a `v*` tag starts a release.

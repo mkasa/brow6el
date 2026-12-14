@@ -12,6 +12,7 @@ struct TerminalInfo {
   // False when the pixel geometry is a guess (e.g. tmux doesn't know the
   // outer terminal's cell size and no override is configured)
   bool cell_size_known;
+  bool supports_sgr_pixels; // Mouse reports in pixels (DEC mode 1016)
 };
 
 class TerminalDetector {
@@ -49,6 +50,7 @@ private:
   static bool checkSixelSupport();
   static bool checkKittySupport();
   static bool checkKittySupportInTmux();
+  static bool checkSgrPixelsSupport();
   static void querySixelGeometry(int &width, int &height);
   static void getTerminalSize(int &cols, int &rows);
 };

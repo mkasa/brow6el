@@ -25,6 +25,7 @@
 #include <iostream>
 #include <signal.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #ifdef __APPLE__
@@ -175,6 +176,17 @@ static void updateTmuxPaneOffset() {
   if (sscanf(TerminalDetector::tmuxFormat("#{pane_top} #{pane_left}").c_str(),
              "%d %d", &top, &left) == 2) {
     KittyRenderer::setPaneOffset(top, left);
+  }
+}
+
+// Sixel images are drawn in 6-pixel bands, and terminals draw the last band in
+// full. An image whose height is not a multiple of 6 reaches into the row left
+// free below it, and some terminals (Konsole) then scroll by one row, shifting
+// the page up against the mouse coordinates. Kitty frames keep the whole-cell
+// height that their partial updates rely on.
+static void fitSixelBands(TerminalInfo &info) {
+  if (ProfileConfig::getInstance().getGraphicsProtocol() == "sixel") {
+    info.height -= info.height % 6;
   }
 }
 
@@ -333,7 +345,14 @@ int main(int argc, char *argv[]) {
     std::string exe_path = platform::executablePath();
     std::string exe_dir = platform::executableDir();
     CefString(&settings.browser_subprocess_path).FromASCII(exe_path.c_str());
-    if (!exe_dir.empty()) {
+    // Use the executable's directory only when the CEF resources are there
+    // (build directory, portable package). The AppImage keeps them next to
+    // libcef.so instead, which is CEF's default, and pointing CEF at an
+    // executable directory without them aborts startup once CEF can create
+    // the missing locales directory (extracted AppImage).
+    struct stat resources_stat;
+    if (!exe_dir.empty() &&
+        stat((exe_dir + "/resources.pak").c_str(), &resources_stat) == 0) {
       CefString(&settings.resources_dir_path).FromASCII(exe_dir.c_str());
       CefString(&settings.locales_dir_path)
           .FromASCII((exe_dir + "/locales").c_str());
@@ -412,7 +431,8 @@ int main(int argc, char *argv[]) {
 
   // Debug: log detection results
   std::cout << "Graphics detection: Sixel=" << (termInfo.supports_sixel ? "YES" : "NO") 
-            << ", Kitty=" << (termInfo.supports_kitty ? "YES" : "NO") << std::endl;
+            << ", Kitty=" << (termInfo.supports_kitty ? "YES" : "NO")
+            << ", pixel mouse=" << (termInfo.supports_sgr_pixels ? "YES" : "NO") << std::endl;
 
   // Kitty graphics always wins when the terminal supports it, regardless of
   // browser.conf; only an explicit --sixel/--force-sixel opts out.
@@ -461,6 +481,7 @@ int main(int argc, char *argv[]) {
     std::cout << "  Kitty: kitty, ghostty, wezterm, etc." << std::endl;
     return 1;
   }
+  fitSixelBands(termInfo);
 
   // Prefer shared-memory transmission for Kitty: the terminal reads pixels
   // straight from memory instead of parsing megabytes of base64 per frame
@@ -672,6 +693,10 @@ int main(int argc, char *argv[]) {
 
   CefBrowserSettings browser_settings;
   browser_settings.windowless_frame_rate = 30;
+  // Opaque white until the page paints its own background. The default is
+  // transparent, which brow6el shows as black, so every navigation flashed
+  // a black frame before the new page appeared.
+  browser_settings.background_color = CefColorSetARGB(255, 255, 255, 255);
 
   // Create request context with proper cache path
   CefRequestContextSettings context_settings;
@@ -700,6 +725,7 @@ int main(int argc, char *argv[]) {
       termInfo.height / termInfo.cell_height, termInfo.cell_width,
       termInfo.cell_height, termInfo.width, termInfo.height);
   input_handler.setBrowserClient(client.get()); // Link for select navigation
+  input_handler.setPixelMouse(termInfo.supports_sgr_pixels);
   client->setInputHandler(&input_handler);
   input_handler.setTiledRenderingEnabled(
       profile_config.isTiledRenderingEnabled()); // Set from config
@@ -725,6 +751,7 @@ int main(int argc, char *argv[]) {
 
       // Re-detect terminal size
       TerminalInfo newInfo = TerminalDetector::detect();
+      fitSixelBands(newInfo);
       updateTmuxPaneOffset();
 
       if ((newInfo.supports_sixel || newInfo.supports_kitty) && newInfo.width > 0 && newInfo.height > 0) {

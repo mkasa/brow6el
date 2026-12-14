@@ -4,7 +4,8 @@ A full-featured web browser for the terminal using Chromium (CEF) with support f
 
 > **ℹ️ This is a macOS fork — not an original project.**
 > brow6el was created by its upstream author at
-> [janantos/brow6el](https://codeberg.org/janantos/brow6el) on Codeberg.
+> [janantos/brow6el](https://tangled.org/janantos.tngl.sh/brow6el) on Tangled
+> (formerly on [Codeberg](https://codeberg.org/janantos/brow6el), now archived).
 > This repository is a **fork** that adds **macOS (Apple Silicon + Intel)**
 > support — the build system plus a handful of platform-specific runtime fixes.
 > All of the browser's features come from the upstream project. For exactly what
@@ -22,14 +23,14 @@ A full-featured web browser for the terminal using Chromium (CEF) with support f
 
 ## Screenshots
 ### Demo
-[![brow6el web browser demo video](https://codeberg.org/janantos/brow6el/raw/branch/main/screenshots/brow6el.png)](https://codeberg.org/janantos/brow6el/raw/branch/main/screenshots/brow6el_demo.webm)
+[![brow6el web browser demo video](screenshots/brow6el.png)](screenshots/brow6el_demo.webm)
 
 ### Page view
-![brow6el web browser running in linux virtual terminal window showing codeberg website](https://codeberg.org/janantos/brow6el/raw/branch/main/screenshots/brow6el.png "brow6el page view")
+![brow6el web browser running in linux virtual terminal window showing this repo Tangled website](screenshots/brow6el.png)
 
 
 ### JavaScript console
-![brow6el web browser running in linux virtual terminal window showing codeberg website and opended javascript console](https://codeberg.org/janantos/brow6el/raw/branch/main/screenshots/brow6el_js_console.png "brow6el js console")
+![brow6el web browser running in linux virtual terminal window showing this repo Tangled website and opended javascript console](screenshots/brow6el_js_console.png)
 
 ## Features
 

@@ -111,15 +111,20 @@ void StatusBar::clear(bool redraw_title) {
   // For Kitty: clear entire screen to remove dialog text
   ProfileConfig &config = ProfileConfig::getInstance();
   if (config.getGraphicsProtocol() == "kitty") {
-    std::cout << "\033[2J\033[H" << std::flush;
-    // Delete all of this process's images
-    KittyRenderer::deleteOwnImages();
+    // Drop the dialog's backdrop and erase its text line by line. ED 2 and
+    // deleting the page frames here left the screen black until the frame
+    // was transmitted again.
+    KittyRenderer::deleteDialogOverlay();
     fflush(stdout);
-    
-    // Small delay to ensure terminal processes clear before re-rendering
-    usleep(20000); // 20ms
-    
-    // Force immediate re-render of full frame to cover dialog text
+    struct winsize w;
+    if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &w) == 0) {
+      for (int row = 1; row <= w.ws_row; row++) {
+        std::cout << "\033[" << row << ";1H\033[2K";
+      }
+    }
+    std::cout << "\033[H" << std::flush;
+
+    // Re-render the full frame in case a dialog had cropped it
     KittyRenderer* renderer = KittyRenderer::getGlobalInstance();
     if (renderer && !renderer->getPrevBuffer().empty()) {
       // Re-render full frame (0 = no cropping)
@@ -859,9 +864,10 @@ void StatusBar::showDownloadConfirm(const std::string &filename,
   // Empty line
   std::cout << "\033[K\n";
 
+  ProfileConfig &config = ProfileConfig::getInstance();
   // Show options
   std::cout << "\033[42m\033[30m\033[1m"; // Green background, black bold text
-  std::cout << " [y] Download to ~/Downloads ";
+  std::cout << " [y] Download to " << config.getDownloadDirectory();
   std::cout << "\033[0m ";
   std::cout << "\033[41m\033[97m\033[1m"; // Red background, white bold text
   std::cout << " [n] Cancel ";

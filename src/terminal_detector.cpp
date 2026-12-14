@@ -2,6 +2,7 @@
 #include "profile_config.h"
 #include <cctype>
 #include <cstdint>
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -27,6 +28,7 @@ TerminalInfo TerminalDetector::detect() {
   info.supports_sixel = checkSixelSupport();
   info.supports_kitty = checkKittySupport();
   info.cell_size_known = true;
+  info.supports_sgr_pixels = checkSgrPixelsSupport();
 
   int cols, rows;
   getTerminalSize(cols, rows);
@@ -442,6 +444,58 @@ bool TerminalDetector::checkKittySupportInTmux() {
          name.find("ghostty") != std::string::npos;
 }
 
+bool TerminalDetector::checkSgrPixelsSupport() {
+  if (!isatty(STDIN_FILENO)) {
+    return false;
+  }
+
+  struct termios old_tio, new_tio;
+  if (tcgetattr(STDIN_FILENO, &old_tio) != 0) {
+    return false;
+  }
+  new_tio = old_tio;
+  new_tio.c_lflag &= ~(ICANON | ECHO);
+  tcsetattr(STDIN_FILENO, TCSANOW, &new_tio);
+
+  // Ask whether SGR-Pixels mouse mode (1016) is known (DECRQM), and for the
+  // terminal name (XTVERSION). Konsole reports pixels in mode 1016 but does
+  // not answer DECRQM, so it is recognised by name.
+  printf("\033[?1016$p\033[>q");
+  fflush(stdout);
+
+  char response[256] = {0};
+  ssize_t got = 0;
+  fd_set fds;
+  struct timeval tv;
+  FD_ZERO(&fds);
+  FD_SET(STDIN_FILENO, &fds);
+  tv.tv_sec = 0;
+  tv.tv_usec = 200000;
+  while (got < (ssize_t)sizeof(response) - 1 &&
+         select(STDIN_FILENO + 1, &fds, NULL, NULL, &tv) > 0) {
+    ssize_t n = read(STDIN_FILENO, response + got, sizeof(response) - got - 1);
+    if (n <= 0) {
+      break;
+    }
+    got += n;
+    if (strstr(response, "\033\\")) {
+      break; // XTVERSION is the last answer
+    }
+  }
+
+  tcsetattr(STDIN_FILENO, TCSANOW, &old_tio);
+  tcflush(STDIN_FILENO, TCIFLUSH);
+
+  // DECRQM answer: CSI ? 1016 ; Ps $ y, where Ps 0 means not recognised
+  int mode = 0, state = 0;
+  const char *decrqm = strstr(response, "\033[?1016;");
+  if (decrqm && sscanf(decrqm, "\033[?%d;%d$y", &mode, &state) == 2 &&
+      state != 0) {
+    return true;
+  }
+  return strstr(response, ">|Konsole") != nullptr;
+}
+
 bool TerminalDetector::checkKittySupport() {
   // Check if stdin is actually a terminal
   if (!isatty(STDIN_FILENO)) {
@@ -716,6 +770,20 @@ void TerminalDetector::querySixelGeometry(int &width, int &height) {
 
   tcsetattr(STDIN_FILENO, TCSANOW, &old_tio);
   tcflush(STDIN_FILENO, TCIFLUSH);
+
+  // The answers above are not always the window size: Konsole answers the
+  // sixel geometry query with its maximum image size (16384x16144), which
+  // made every frame that size and Konsole drew nothing. An image cannot be
+  // larger than the window, so clamp to the window's pixel size when the
+  // terminal reports it.
+  if (got_response) {
+    struct winsize w;
+    if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &w) == 0 && w.ws_xpixel > 0 &&
+        w.ws_ypixel > 0) {
+      width = std::min(width, (int)w.ws_xpixel);
+      height = std::min(height, (int)w.ws_ypixel);
+    }
+  }
 
   // Fallback: Use better defaults for modern terminals
   if (!got_response || width <= 0 || height <= 0) {

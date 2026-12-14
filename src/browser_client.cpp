@@ -2,7 +2,7 @@
 #include "clipboard.h"
 #include "input_handler.h"
 #include "kitty_renderer.h"
-#include "platform_paths.h"
+#include "paths.h"
 #include "profile_config.h"
 #include "sixel_renderer.h"
 #include "include/wrapper/cef_closure_task.h"
@@ -23,12 +23,7 @@
 
 // Helper function to get JS file path relative to the bundled resources
 static std::string GetJsFilePath(const std::string& filename) {
-  std::string dir = platform::resourceDir();
-  if (!dir.empty()) {
-    return dir + "/" + filename;
-  }
-  // Fallback to current directory
-  return filename;
+  return GetDataPath(filename);
 }
 
 bool BrowserClient::IsKittyRenderer() const {
@@ -1458,10 +1453,10 @@ void BrowserClient::HandleDownloadResponse(bool accept,
   // Call the callback outside the mutex to avoid potential deadlocks
   if (callback) {
     if (accept) {
+    ProfileConfig &config = ProfileConfig::getInstance();
       std::string download_path =
           path.empty()
-              ? (std::string(getenv("HOME") ? getenv("HOME") : "/tmp") +
-                 "/Downloads/" + filename)
+              ? (config.getDownloadDirectory() + filename)
               : path;
 
       LOGB("Download accepted: " << download_path);
