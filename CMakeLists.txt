@@ -43,18 +43,18 @@ string(REGEX REPLACE "^v" "" BROW6EL_VERSION "${GIT_VERSION}")
 set(BROW6EL_VERSION_SUFFIX "+mkasa" CACHE STRING "Appended to the version")
 set(BROW6EL_VERSION "${BROW6EL_VERSION}${BROW6EL_VERSION_SUFFIX}")
 
-# Extract Chromium version from CEF directory name
-file(GLOB CEF_DIRS "${CMAKE_SOURCE_DIR}/cef_binary*chromium*")
-if(CEF_DIRS)
-    list(GET CEF_DIRS 0 CEF_DIR)
-    string(REGEX MATCH "chromium-([0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+)" CHROMIUM_MATCH "${CEF_DIR}")
-    if(CMAKE_MATCH_1)
+# CEF binary distribution. cef_binary links to the one download_cef.sh set
+# up last; directories of other CEF versions may sit next to it.
+set(CEF_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/cef_binary" CACHE PATH "Root directory of CEF binary distribution")
+
+# Extract the Chromium version from the CEF in use
+set(CHROMIUM_VERSION "143.0.0.0")
+if(EXISTS "${CEF_ROOT}/include/cef_version.h")
+    file(STRINGS "${CEF_ROOT}/include/cef_version.h" CEF_VERSION_LINE
+         REGEX "^#define CEF_VERSION ")
+    if(CEF_VERSION_LINE MATCHES "chromium-([0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+)")
         set(CHROMIUM_VERSION "${CMAKE_MATCH_1}")
-    else()
-        set(CHROMIUM_VERSION "143.0.0.0")
     endif()
-else()
-    set(CHROMIUM_VERSION "143.0.0.0")
 endif()
 
 # Detect system architecture
@@ -83,7 +83,6 @@ if(POLICY CMP0074)
 endif()
 
 # CEF configuration
-set(CEF_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/cef_binary" CACHE PATH "Root directory of CEF binary distribution")
 set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} "${CEF_ROOT}/cmake")
 
 # Find packages

@@ -147,9 +147,9 @@ brew install mkasa/brow6el/brow6el
 - The `mkasa/brow6el` repo was made **public** and tagged **`v0.4.0`** (the formula
   pulls that tag tarball).
 - macOS packaging gotchas solved in the formula:
-  - Stage CEF under its real chromium-versioned dir name so CMake's
-    `cef_binary*chromium*` glob reports the right Chromium version (else the UA
-    falls back to `143`).
+  - CMake reads the Chromium version from `cef_binary/include/cef_version.h`
+    (it used to glob `cef_binary*chromium*` directory names, which picked a
+    stale version when several CEF downloads sat side by side).
   - `-DBROW6EL_VERSION_OVERRIDE=#{version}` (source tarballs have no `.git`).
   - `preserve_rpath` + re-signing CEF's bundled dylibs (`libcef_sandbox`,
     `libvulkan`; `libEGL`/`libGLESv2` up to CEF 148): their install IDs are
