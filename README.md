@@ -639,6 +639,10 @@ The browser continuously renders at 30 FPS, with synchronized input handling for
 
 
 ## License
-MIT
+MIT: see [LICENSE](LICENSE).
 
-Uses CEF (BSD clause 3 exception) and libsixel (MIT). See respective licenses for details.
+brow6el uses CEF (BSD 3-Clause), which contains Chromium and its third-party
+components under various licenses, and libsixel (MIT). A binary package has to
+carry their license texts: `tools/collect_licenses.sh` gathers them, and the
+packaging scripts (`build_portable.sh`, `build_portable_installer.sh`,
+`build_appimage*.sh`) and the macOS app bundle run it.

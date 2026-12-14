@@ -38,6 +38,9 @@ cp *.js "$PORTABLE_DIR/" 2>/dev/null || true
 cp *.html "$PORTABLE_DIR/" 2>/dev/null || true
 chmod +x "$PORTABLE_DIR/chrome-sandbox" 2>/dev/null || true
 
+# License texts of brow6el, CEF and Chromium
+../tools/collect_licenses.sh "$PORTABLE_DIR"
+
 # Create the run script inside portable dir
 cat > "$PORTABLE_DIR/run_brow6el.sh" << 'RUNSCRIPT'
 #!/bin/bash

@@ -199,6 +199,14 @@ if(OS_MAC)
                 "${CEF_APP}/Contents/Resources/scripts"
         VERBATIM)
 
+    # License texts of brow6el, CEF and Chromium, which a redistributed
+    # brow6el.app has to carry.
+    add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+        COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tools/collect_licenses.sh"
+                --cef-root "${CEF_ROOT}"
+                "${CEF_APP}/Contents/Resources"
+        VERBATIM)
+
     # Build the CEF Helper .app bundles — one per suffix (default, Alerts, GPU,
     # Plugin, Renderer). They share one tiny entry point and differ only by
     # name/identifier in their generated Info.plist.

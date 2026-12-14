@@ -27,6 +27,8 @@ cp *.dat "$PORTABLE_DIR/" 2>/dev/null || true
 cp *.json "$PORTABLE_DIR/" 2>/dev/null || true
 cp *.js "$PORTABLE_DIR/" 2>/dev/null || true
 
+# License texts of brow6el, CEF and Chromium
+../tools/collect_licenses.sh "$PORTABLE_DIR"
 
 # Create launcher script
 cat > "$PORTABLE_DIR/brow6el-launch" << 'EOF'
