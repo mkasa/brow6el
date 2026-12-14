@@ -10,7 +10,7 @@ A full-featured web browser for the terminal using Chromium (CEF) with support f
 > All of the browser's features come from the upstream project. For exactly what
 > was changed for macOS and why, see **[MACOS_PORT.md](MACOS_PORT.md)**.
 >
-> Install on macOS with Homebrew: `brew install mkasa/brow6el/brow6el`
+> Install on macOS with Homebrew or on Linux with mise: see [Install](#install).
 
 > **WARNING**: Kitty image support (currently only in main branch builds) by its design nature is barelly usable in SSH when brow6el runs on remote host, this feature is usable when brow6el is executed on localhost. On ssh the responsivenes of browser is significantly affected, due to massive data transfers on each frame rendered
 
@@ -182,6 +182,35 @@ Press `f` to show yellow hint labels on all links. Type the hint label (e.g., "a
 
 ### Mouse Emulation Mode (e key)
 Press `e` to activate a yellow mouse cursor overlay. Use hjkl or arrow keys to move it around the page and press SPACE/Enter to click at that position. `q` toggles precision mode, `f` toggles fast mode. Press `i` to toggle inspect mode which shows detailed element information as you hover. This works on all elements including iframes and consent dialogs. Press `ESC` or `e` again to exit.
+
+## Install
+
+Prebuilt packages for macOS and Linux (x86_64 and arm64) are on the
+[Releases](https://github.com/mkasa/brow6el/releases) page.
+
+```bash
+# macOS (Apple Silicon and Intel), with Homebrew
+brew install mkasa/tap/brow6el
+
+# Linux, with mise (https://mise.jdx.dev)
+mise use -g github:mkasa/brow6el
+```
+
+The Linux package needs glibc 2.35 or later (Ubuntu 22.04, Debian 12 and newer)
+and the system libraries Chromium uses. Desktop systems usually have them; on a
+server, install them:
+
+```bash
+# Ubuntu 24.04 and newer, Debian 13 and newer
+sudo apt-get install -y libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 \
+    libatspi2.0-0t64 libcairo2 libcups2t64 libdbus-1-3 libexpat1 libgbm1 \
+    libglib2.0-0t64 libnspr4 libnss3 libpango-1.0-0 libudev1 libxcb1 \
+    libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2
+
+# Ubuntu 22.04, Debian 12: the same packages without "t64" in their names
+```
+
+To build from source instead, see Quick Start below.
 
 ## Quick Start
 

@@ -91,6 +91,16 @@ find_package(CEF REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(SIXEL REQUIRED libsixel)
 
+# Link libsixel by its full path. For release packages pkg-config points at a
+# static libsixel.a built by tools/build_libsixel.sh; on macOS Homebrew's
+# libsixel is outside the default linker search path.
+if(SIXEL_LINK_LIBRARIES)
+    set(BROW6EL_SIXEL_LIBS ${SIXEL_LINK_LIBRARIES})
+else()
+    link_directories(${SIXEL_LIBRARY_DIRS})
+    set(BROW6EL_SIXEL_LIBS ${SIXEL_LIBRARIES})
+endif()
+
 # Include directories
 include_directories(
     ${CEF_INCLUDE_PATH}
@@ -162,9 +172,6 @@ if(OS_MAC)
         "${CMAKE_CURRENT_BINARY_DIR}/Info.plist"
         @ONLY)
 
-    # Homebrew's libsixel lives outside the default macOS linker search path.
-    link_directories(${SIXEL_LIBRARY_DIRS})
-
     add_executable(${PROJECT_NAME} MACOSX_BUNDLE ${SOURCES} ${HEADERS})
     set_target_properties(${PROJECT_NAME} PROPERTIES
         MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_BINARY_DIR}/Info.plist"
@@ -173,7 +180,7 @@ if(OS_MAC)
     target_link_libraries(${PROJECT_NAME}
         ${CEF_ROOT}/build/libcef_dll_wrapper/libcef_dll_wrapper.a
         ${CEF_STANDARD_LIBS}
-        ${SIXEL_LIBRARIES}
+        ${BROW6EL_SIXEL_LIBS}
         z)
 
     # Copy the CEF framework into brow6el.app/Contents/Frameworks.
@@ -268,7 +275,7 @@ else()
         libcef_lib
         ${CEF_ROOT}/build/libcef_dll_wrapper/libcef_dll_wrapper.a
         ${CEF_STANDARD_LIBS}
-        ${SIXEL_LIBRARIES}
+        ${BROW6EL_SIXEL_LIBS}
         pthread
         rt
         z

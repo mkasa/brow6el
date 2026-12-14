@@ -1,5 +1,7 @@
 # Build directory
 build/
+build-release/
+dist/
 AppDir/
 
 # CEF binary distribution
