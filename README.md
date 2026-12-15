@@ -197,18 +197,24 @@ brew install mkasa/tap/brow6el
 mise use -g github:mkasa/brow6el
 ```
 
-The Linux package needs glibc 2.35 or later (Ubuntu 22.04, Debian 12 and newer)
-and the system libraries Chromium uses. Desktop systems usually have them; on a
-server, install them:
+The Linux package needs glibc 2.28 or later (RHEL 8 and its rebuilds, Ubuntu
+20.04, Debian 11 and newer) and the system libraries Chromium uses. Desktop
+systems usually have them; on a server, install them:
 
 ```bash
+# RHEL, AlmaLinux, Rocky Linux 8 and newer, Fedora
+sudo dnf install -y alsa-lib at-spi2-atk at-spi2-core atk cairo cups-libs \
+    dbus-libs expat glib2 libdrm libxcb libxkbcommon libXcomposite libXdamage \
+    libXext libXfixes libXrandr mesa-libgbm nspr nss nss-util pango systemd-libs
+
 # Ubuntu 24.04 and newer, Debian 13 and newer
 sudo apt-get install -y libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 \
     libatspi2.0-0t64 libcairo2 libcups2t64 libdbus-1-3 libexpat1 libgbm1 \
     libglib2.0-0t64 libnspr4 libnss3 libpango-1.0-0 libudev1 libxcb1 \
     libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2
 
-# Ubuntu 22.04, Debian 12: the same packages without "t64" in their names
+# Ubuntu 20.04, 22.04, Debian 11, 12: the same packages without "t64" in their
+# names
 ```
 
 To build from source instead, see Quick Start below.
