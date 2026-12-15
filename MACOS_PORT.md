@@ -6,7 +6,8 @@ progresses so future sessions can pick up where we left off.
 
 Upstream (`tangled.org/janantos.tngl.sh/brow6el`, formerly `codeberg.org/janantos/brow6el`)
 targets Linux only (Ubuntu/Debian/Arch).
-This work happens on the private fork `github.com/mkasa/brow6el`, branch **`macos-port`**.
+This work happens on the public fork `github.com/mkasa/brow6el`, branch **`main`**
+(the `macos-port` branch it started on has been merged and deleted).
 
 ## TL;DR — current state
 
@@ -22,7 +23,7 @@ This work happens on the private fork `github.com/mkasa/brow6el`, branch **`maco
 | End-to-end render in a Sixel/Kitty terminal | ✅ Verified by user (yahoo.co.jp rendered as expected) |
 | macOS User-Agent string | ✅ Done (`Macintosh; Intel Mac OS X 10_15_7`) |
 | README macOS build instructions | ✅ Done |
-| Code signing / distributable .app | ⬜ Out of scope (dev build runs unsigned locally) |
+| Prebuilt packages (Homebrew on macOS, mise on Linux) | ✅ Done (ad-hoc signed; see Step 6) |
 
 ## Why macOS is different from Linux (the core issue)
 
@@ -131,34 +132,48 @@ Made the script OS-aware via `uname -s` / `uname -m`:
   repairs Enter/Tab/Escape/Delete/arrow keys in forms on macOS. Character typing is
   unaffected (it uses CHAR events + the `character` field).
 
-### Step 6 — Distribution via Homebrew tap (DONE)
+### Step 6 — Distribution as prebuilt packages (DONE)
 Users install with:
 
 ```sh
-brew install mkasa/brow6el/brow6el
+brew install mkasa/tap/brow6el      # macOS, Apple Silicon and Intel
+mise use -g github:mkasa/brow6el    # Linux, x86_64 and arm64
 ```
 
-- Tap repo: **`github.com/mkasa/homebrew-brow6el`** (`Formula/brow6el.rb`).
-- **Build-from-source** formula: declares `libsixel` (+ `cmake`, `pkg-config`) as
-  deps, downloads the arch-matched CEF as a checksummed `resource` (arm64 + Intel),
-  builds the wrapper + `brow6el.app`, installs a `brow6el` launcher on `PATH`.
-  Building locally means **no notarization** is needed (Gatekeeper doesn't quarantine
-  locally-built binaries).
-- The `mkasa/brow6el` repo was made **public** and tagged **`v0.4.0`** (the formula
-  pulls that tag tarball).
-- macOS packaging gotchas solved in the formula:
+- Pushing a `v*` tag runs `.github/workflows/release.yml`. It builds the four
+  packages with `tools/package_release.sh`: macOS on arm64 (`macos-26`) and
+  Intel (`macos-15-intel`) runners, Linux inside an AlmaLinux 8 container
+  (`tools/build_release_linux.sh`, GCC Toolset 14), so the Linux binary needs
+  only glibc 2.28 (RHEL 8 and newer). It then publishes a GitHub Release with
+  `SHA256SUMS` and, with the `HOMEBREW_TAP_TOKEN` secret, rewrites
+  `Formula/brow6el.rb` in **`github.com/mkasa/homebrew-tap`**
+  (`tools/homebrew_formula.sh`). A manual run (`workflow_dispatch`) only builds
+  the packages as artifacts.
+- Package layout: `brow6el-<os>-<arch>/bin/brow6el` (launcher),
+  `libexec/brow6el.app` (macOS) or `libexec/brow6el/` (Linux, CEF's run-time
+  files next to the binary), `share/doc/brow6el/` (LICENSE plus the license
+  texts `tools/collect_licenses.sh` gathers, including CEF's `CREDITS.html`).
+- libsixel is built from source (`tools/build_libsixel.sh`) and linked
+  statically; the script fails if the binary links libsixel dynamically or,
+  on macOS, anything under `/opt/homebrew` or `/usr/local`.
+- The formula only unpacks the package and needs no build tools. The bundle is
+  ad-hoc signed; Homebrew does not quarantine formula downloads, so
+  Gatekeeper does not block it and no notarization is needed.
+- macOS packaging gotchas:
   - CMake reads the Chromium version from `cef_binary/include/cef_version.h`
     (it used to glob `cef_binary*chromium*` directory names, which picked a
     stale version when several CEF downloads sat side by side).
-  - `-DBROW6EL_VERSION_OVERRIDE=#{version}` (source tarballs have no `.git`).
+  - `-DBROW6EL_VERSION_OVERRIDE=<version>` sets the version from the tag.
   - `preserve_rpath` + re-signing CEF's bundled dylibs (`libcef_sandbox`,
     `libvulkan`; `libEGL`/`libGLESv2` up to CEF 148): their install IDs are
-    relative (`./libvulkan.dylib`) and
-    Homebrew's linkage fixer can't rewrite them to the too-long opt path. We set
-    their IDs to `@rpath/...`, re-sign ad-hoc, and `preserve_rpath` tells Homebrew
-    to leave `@rpath` IDs alone.
-- Verified end-to-end from the published tap (fresh `brew untap`/`tap`/`install`):
-  exit 0, no linkage errors, renders pages.
+    relative (`./libvulkan.dylib`) and Homebrew's linkage fixer can't rewrite
+    them to the too-long opt path. `package_release.sh` sets their IDs to
+    `@rpath/...` and re-signs them ad-hoc, and `preserve_rpath` in the formula
+    tells Homebrew to leave `@rpath` IDs alone.
+- History: v0.4.0 was installed from a build-from-source tap,
+  `github.com/mkasa/homebrew-brow6el` (`brew install mkasa/brow6el/brow6el`),
+  now archived. v0.4.1 moved to the prebuilt packages; its Linux packages were
+  built on Ubuntu 22.04 and needed glibc 2.35, which v0.4.2 lowered to 2.28.
 
 ### Step 7 — Rendering speed: Kitty first, shared-memory transport (IN PROGRESS)
 
@@ -196,11 +211,9 @@ Still to do: move encoding off the CEF UI thread, event-driven message pump
 
 ## Remaining work
 
-The port and its distribution are complete. Optional polish only:
-
-1. **Universal binary** — currently built for the host arch only.
-2. **Merge `macos-port` → `main`** so the public repo's default branch shows the
-   macOS support (currently the work lives on the `macos-port` branch + `v0.4.0` tag).
+The port and its distribution are complete; rendering-speed work continues
+under Step 7. A universal binary is not needed: each release ships separate
+arm64 and Intel packages, and Homebrew picks the matching one.
 
 ## Build (macOS)
 
