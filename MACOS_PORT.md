@@ -150,6 +150,7 @@ mise use -g github:mkasa/brow6el    # Linux, x86_64 and arm64
   (`tools/homebrew_formula.sh`). A manual run (`workflow_dispatch`) only builds
   the packages as artifacts.
 - Package layout: `brow6el-<os>-<arch>/bin/brow6el` (launcher),
+  `bin/brow6el-open` (`tools/brow6el-open`: opens web pages in a tmux pane),
   `libexec/brow6el.app` (macOS) or `libexec/brow6el/` (Linux, CEF's run-time
   files next to the binary), `share/doc/brow6el/` (LICENSE plus the license
   texts `tools/collect_licenses.sh` gathers, including CEF's `CREDITS.html`).

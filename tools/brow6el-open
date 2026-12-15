@@ -1,31 +1,76 @@
 #!/bin/sh
 # brow6el-open: open web pages in brow6el in a new tmux pane.
 #
-# Programs on Linux open a browser through $BROWSER (Python's webbrowser, gh,
-# git, ...), xdg-open (Node's "open", most desktop-aware tools), or the Debian
-# names www-browser / x-www-browser / sensible-browser. Install this script
-# under those names and those requests land in tmux instead:
+# Programs open a browser through $BROWSER (Python's webbrowser, gh, git,
+# ...), and besides that on Linux through xdg-open (Node's "open", most
+# desktop-aware tools) or the Debian names www-browser / x-www-browser /
+# sensible-browser, on macOS through open(1). Install this script under those
+# names and those requests land in tmux instead:
 #
-#   tools/brow6el-open --install     # symlinks in ~/.local/bin
+#   brow6el-open --install           # symlinks in ~/.local/bin
 #   export BROWSER=brow6el-open      # in your shell startup file
 #
-# ~/.local/bin must come before /usr/bin in PATH (the default on Ubuntu, and
-# usual on RHEL). Plain POSIX sh, so it runs under dash (Ubuntu) and bash.
+# --install links xdg-open, www-browser, x-www-browser and sensible-browser on
+# Linux, and open on macOS. ~/.local/bin must come before /usr/bin in PATH (the
+# default on Ubuntu, and usual on RHEL). The links point at the path this
+# script was run by, so run it by one that stays put across upgrades: the
+# brow6el-open that Homebrew (/opt/homebrew/bin) or mise (installs/<tool>/0/bin)
+# puts on PATH, not a versioned directory. Plain POSIX sh, so it runs under
+# dash (Ubuntu), bash and macOS's /bin/sh.
 #
 # Where the page opens is chosen per request:
 #   - a tmux server is reachable, and either this program runs inside tmux or
-#     there is no graphical display: brow6el in a new tmux pane
-#   - otherwise, invoked as xdg-open: the real xdg-open (so a desktop session
-#     still gets its normal browser, and PDFs, images etc. their viewers)
-#   - otherwise: the real xdg-open if there is one, else print the URL
+#     there is no graphical display (Linux: neither DISPLAY nor
+#     WAYLAND_DISPLAY; macOS: an SSH session): brow6el in a new tmux pane
+#   - otherwise, invoked as xdg-open or open: the real one (so a desktop
+#     session still gets its normal browser, and PDFs, images etc. their
+#     viewers)
+#   - otherwise: the real xdg-open (Linux) or open (macOS) if there is one,
+#     else print the URL
+# Invoked as open, a command with any option (open -a App, open -R, ...) or
+# with anything but web pages goes to the real open unchanged.
 #
 # BROW6EL_OPEN_MODE: split-h (default, side by side), split-v (stacked), or
 # window (a new tmux window).
 
-LINK_NAMES="xdg-open www-browser x-www-browser sensible-browser"
+if [ "$(uname -s)" = Darwin ]; then
+  os=macos
+  opener=open
+  LINK_NAMES="open"
+else
+  os=linux
+  opener=xdg-open
+  LINK_NAMES="xdg-open www-browser x-www-browser sensible-browser"
+fi
 
-self=$(readlink -f "$0" 2>/dev/null || printf '%s\n' "$0")
 name=$(basename "$0")
+
+# Follow symlinks to the file they end at (readlink -f is missing before
+# macOS 12.3); gives up after 40 links, as the kernel does
+resolve() {
+  p=$1
+  n=0
+  while [ -L "$p" ] && [ $n -lt 40 ]; do
+    l=$(readlink "$p")
+    case "$l" in
+      /*) p=$l ;;
+      *) p=$(dirname "$p")/$l ;;
+    esac
+    n=$((n + 1))
+  done
+  printf '%s\n' "$p"
+}
+
+# Whether $1 is a brow6el-open, or a symlink to one: this copy, another
+# version's, or a source checkout's, even when that is gone
+is_brow6el_open() {
+  [ "$(basename "$(resolve "$1")")" = brow6el-open ] && return 0
+  [ -L "$1" ] || return 1
+  case "$(readlink "$1")" in
+    brow6el-open|*/brow6el-open) return 0 ;;
+  esac
+  return 1
+}
 
 usage() {
   cat >&2 <<EOF
@@ -42,16 +87,29 @@ if [ "$name" = brow6el-open ]; then
     --install|--uninstall)
       dir=${2:-$HOME/.local/bin}
       mkdir -p "$dir" || exit 1
+      dir=$(cd "$dir" && pwd) || exit 1
+      # This script as run, as an absolute path that keeps the symlinks in it
+      # (Homebrew's bin, mise's installs/<tool>/0), so the links follow
+      # upgrades
+      case "$0" in
+        /*) script=$0 ;;
+        */*) script=$(cd "$(dirname "$0")" && pwd)/$name ;;
+        *) script=$(command -v "$0") ;;
+      esac
       for n in brow6el-open $LINK_NAMES; do
         dest="$dir/$n"
+        # Run as DIR/brow6el-open: that one stays
+        [ "$dest" = "$script" ] && continue
         if [ "$1" = --uninstall ]; then
-          if [ -L "$dest" ] && [ "$(readlink -f "$dest")" = "$self" ]; then
+          if [ -L "$dest" ] && is_brow6el_open "$dest"; then
             rm -f "$dest" && echo "removed $dest"
           fi
-        elif [ -e "$dest" ] && [ "$(readlink -f "$dest")" != "$self" ]; then
-          echo "skipped $dest: already exists and is not this script" >&2
+        elif { [ -L "$dest" ] && is_brow6el_open "$dest"; } ||
+          { [ ! -e "$dest" ] && [ ! -L "$dest" ]; }; then
+          # Nothing there, or a link to a brow6el-open (maybe an old one)
+          rm -f "$dest" && ln -s "$script" "$dest" && echo "linked $dest"
         else
-          ln -sf "$self" "$dest" && echo "linked $dest"
+          echo "skipped $dest: already exists and is not a link to brow6el-open" >&2
         fi
       done
       [ "$1" = --install ] &&
@@ -65,15 +123,14 @@ if [ "$name" = brow6el-open ]; then
   esac
 fi
 
-# The next program called $1 in PATH that isn't this script, if any
+# The next program called $1 in PATH that isn't a brow6el-open, if any
 find_real() {
   old_ifs=$IFS
   IFS=:
   for d in $PATH; do
     IFS=$old_ifs
     [ -n "$d" ] || continue
-    if [ -x "$d/$1" ] && [ ! -d "$d/$1" ] &&
-      [ "$(readlink -f "$d/$1")" != "$self" ]; then
+    if [ -x "$d/$1" ] && [ ! -d "$d/$1" ] && ! is_brow6el_open "$d/$1"; then
       printf '%s\n' "$d/$1"
       return 0
     fi
@@ -82,8 +139,8 @@ find_real() {
   return 1
 }
 
-# Pages brow6el can show; anything else invoked through xdg-open goes to the
-# real xdg-open (mailto:, PDFs, images, directories, ...)
+# Pages brow6el can show; anything else invoked through xdg-open or open goes
+# to the real one (mailto:, PDFs, images, directories, ...)
 is_web() {
   case "$1" in
     http://*|https://*|about:*) return 0 ;;
@@ -103,11 +160,25 @@ to_url() {
   esac
 }
 
+# A screen to show a graphical browser on
+has_display() {
+  if [ "$os" = macos ]; then
+    # The Mac's own, unless this runs over SSH
+    [ -z "$SSH_CONNECTION" ] && [ -z "$SSH_TTY" ]
+  else
+    [ -n "$DISPLAY" ] || [ -n "$WAYLAND_DISPLAY" ]
+  fi
+}
+
 use_tmux() {
   command -v tmux >/dev/null 2>&1 || return 1
-  brow6el=$(command -v brow6el 2>/dev/null) || return 1
+  # The brow6el next to this script in a package, else the one on PATH
+  brow6el=$(cd "$(dirname "$(resolve "$0")")" 2>/dev/null && pwd)/brow6el
+  if [ ! -x "$brow6el" ] || [ -d "$brow6el" ]; then
+    brow6el=$(command -v brow6el 2>/dev/null) || return 1
+  fi
   # Inside tmux, or no display to show a graphical browser on
-  if [ -z "$TMUX" ] && { [ -n "$DISPLAY" ] || [ -n "$WAYLAND_DISPLAY" ]; }; then
+  if [ -z "$TMUX" ] && has_display; then
     return 1
   fi
   tmux list-sessions >/dev/null 2>&1
@@ -132,6 +203,7 @@ open_in_tmux() {
     fi
   fi
   # If brow6el fails, keep the pane open long enough to read why
+  # shellcheck disable=SC2016 # expanded by the pane's sh, not here
   run='"$0" "$1"; s=$?; if [ $s -ne 0 ]; then printf "\nbrow6el exited with status %s. Press Enter to close." $s; read _; fi'
   # The command after the options is exec'd directly (no shell parsing), so
   # the URL needs no quoting. $cmd and $target are split on purpose.
@@ -139,10 +211,11 @@ open_in_tmux() {
   tmux $cmd $target sh -c "$run" "$brow6el" "$url"
 }
 
+# Hand the whole request to the real xdg-open or open
 fallback() {
   # The real xdg-open may call $BROWSER or www-browser, i.e. this script
   # again; the marker stops that from looping
-  if [ -z "$BROW6EL_OPEN_FALLBACK" ] && real=$(find_real xdg-open); then
+  if [ -z "$BROW6EL_OPEN_FALLBACK" ] && real=$(find_real "$opener"); then
     BROW6EL_OPEN_FALLBACK=1 exec "$real" "$@"
   fi
   for arg in "$@"; do
@@ -151,7 +224,25 @@ fallback() {
   exit 0
 }
 
-[ $# -gt 0 ] || { usage; exit 2; }
+if [ $# -eq 0 ]; then
+  # The real xdg-open and open print their own usage
+  case "$name" in
+    xdg-open|open) fallback ;;
+  esac
+  usage
+  exit 2
+fi
+
+# open(1) also opens files and applications and takes many options: unless
+# every argument is a web page, the real open gets the command as it is
+if [ "$name" = open ]; then
+  for arg in "$@"; do
+    case "$arg" in
+      -*) fallback "$@" ;;
+    esac
+    is_web "$arg" || fallback "$@"
+  done
+fi
 
 if ! use_tmux; then
   fallback "$@"

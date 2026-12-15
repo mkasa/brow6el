@@ -5,6 +5,7 @@
 #
 #   brow6el-<os>-<arch>/
 #     bin/brow6el              launcher
+#     bin/brow6el-open         opens web pages in brow6el in a tmux pane
 #     libexec/brow6el.app/     macOS: the app bundle
 #     libexec/brow6el/         Linux: the executable and CEF's files
 #     share/doc/brow6el/       LICENSE and licenses/
@@ -153,6 +154,7 @@ root="\$(cd "\$(dirname "\$self")/.." && pwd)"
 $LAUNCH
 EOF
 chmod 755 "$STAGE/bin/brow6el"
+install -m 755 "$REPO_DIR/tools/brow6el-open" "$STAGE/bin/brow6el-open"
 
 "$REPO_DIR/tools/collect_licenses.sh" \
     --component libsixel "$SIXEL_PREFIX/share/doc/libsixel" \

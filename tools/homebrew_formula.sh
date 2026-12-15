@@ -61,6 +61,7 @@ class Brow6el < Formula
 
   test do
     assert_match version.to_s, shell_output("#{bin}/brow6el --version")
+    assert_match "usage: brow6el-open", shell_output("#{bin}/brow6el-open --help 2>&1", 2)
   end
 end
 RUBY

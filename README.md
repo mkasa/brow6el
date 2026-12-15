@@ -219,6 +219,29 @@ sudo apt-get install -y libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 \
 
 To build from source instead, see Quick Start below.
 
+### Opening links from other programs (brow6el-open)
+
+The packages also install `brow6el-open`, which opens web pages in brow6el in
+a new tmux pane. Point the programs that open a browser at it:
+
+```bash
+export BROWSER=brow6el-open      # Python's webbrowser, gh, ... (shell startup file)
+brow6el-open --install           # links in ~/.local/bin, see below
+```
+
+`--install` links it under the names other programs call: `xdg-open`,
+`www-browser`, `x-www-browser` and `sensible-browser` on Linux, `open` on
+macOS. `~/.local/bin` must come before `/usr/bin` in `PATH`. Run it as
+`brow6el-open` from `PATH`, so the links point at a path that survives
+upgrades; `--uninstall` removes them.
+
+A page opens in brow6el when a tmux server is running and the request comes
+from inside tmux or from a session without a graphical display (no `DISPLAY`
+on Linux, an SSH session on macOS). Anything else, such as a PDF or a desktop
+session outside tmux, goes to the real `xdg-open` or `open`; called as `open`,
+a command with options (`open -a App ...`) always does. `BROW6EL_OPEN_MODE`
+picks where the page opens: `split-h` (default), `split-v` or `window`.
+
 ## Quick Start
 
 ```bash
