@@ -31,7 +31,7 @@ jobs:
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # git describe names untagged builds
       - name: Build in Ubuntu 22.04
@@ -40,7 +40,7 @@ jobs:
           case "$GITHUB_REF" in refs/tags/v*) version="${GITHUB_REF_NAME#v}" ;; esac
           docker run --rm -v "$PWD":/src -w /src ubuntu:22.04 \
             tools/build_release_linux.sh dist ${version:+"$version"}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: brow6el-linux-${{ matrix.arch }}
           path: dist/brow6el-linux-${{ matrix.arch }}.tar.gz
@@ -55,7 +55,7 @@ jobs:
             runner: macos-15-intel
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Build
@@ -65,7 +65,7 @@ jobs:
           case "$GITHUB_REF" in refs/tags/v*) version="${GITHUB_REF_NAME#v}" ;; esac
           ./download_cef.sh
           tools/package_release.sh dist ${version:+"$version"}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: brow6el-darwin-${{ matrix.arch }}
           path: dist/brow6el-darwin-${{ matrix.arch }}.tar.gz
@@ -75,7 +75,7 @@ jobs:
     needs: [linux, macos]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
@@ -90,7 +90,7 @@ jobs:
         run: |
           gh release create "${GITHUB_REF_NAME}" dist/* \
             --repo "${GITHUB_REPOSITORY}" --title "${GITHUB_REF_NAME}" --generate-notes
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: SHA256SUMS
           path: dist/SHA256SUMS
@@ -102,8 +102,8 @@ jobs:
     env:
       TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           name: SHA256SUMS
       - name: Update mkasa/homebrew-tap
